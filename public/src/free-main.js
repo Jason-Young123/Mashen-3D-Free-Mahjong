@@ -935,8 +935,17 @@ function applyTileUpdate(tile) {
   else if (tile.heldBy !== mySeat && heldIndex >= 0) heldIds.splice(heldIndex, 1);
   if (previous.type !== tile.type || previous.value !== tile.value) {
     const oldMesh = tileMeshes.get(tile.id);
-    if (oldMesh) { tileGroup.remove(oldMesh); tileFactory.disposeMesh(oldMesh); }
     const nextMesh = tileFactory.create(tile);
+    if (oldMesh) {
+      // Conceal/reveal replaces the face material and mesh. Preserve its current
+      // visual transform so the replacement continues from the same point
+      // instead of appearing at the default world origin before interpolation.
+      nextMesh.position.copy(oldMesh.position);
+      nextMesh.quaternion.copy(oldMesh.quaternion);
+      nextMesh.scale.copy(oldMesh.scale);
+      tileGroup.remove(oldMesh);
+      tileFactory.disposeMesh(oldMesh);
+    }
     tileMeshes.set(tile.id, nextMesh); tileGroup.add(nextMesh);
   }
   updateTilePose(tile, tile.heldBy === mySeat);

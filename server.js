@@ -515,7 +515,10 @@ function handleMessage(ws, message) {
     tile.handSeat = null;
     tile.standing = true;
     tile.layer = 0; tile.depthBias = 0;
-    tile.position = handPosition(seat, 0, 1);
+    // Keep the tile at its actual pickup location. Moving it to a fixed hand
+    // anchor here creates an intermediate server state that remote clients
+    // briefly render before the owner's first MOVE_TILE update arrives.
+    tile.position = { x: tile.position.x, y: TABLE_TOP + TILE_H / 2, z: tile.position.z };
     tile.yaw = SEAT_YAW[seat];
     tile.revision++;
     changed.push(tile);
@@ -617,6 +620,7 @@ function handleMessage(ws, message) {
         tile.yaw = item.yaw;
         tile.faceUp = !!item.faceUp;
         tile.area = 'table'; tile.handSeat = null; tile.hiddenForSeat = null; tile.standing = false;
+        if (!tile.faceUp) tile.yaw += Math.PI;
         delete tile.grabOrigin;
         const placement = resolveTablePlacement(tile.id, x, z, tile.yaw);
         tile.layer = placement.layer; tile.depthBias = placement.depthBias;
@@ -658,6 +662,7 @@ function handleMessage(ws, message) {
       tile.handSeat = null;
       tile.hiddenForSeat = null;
       tile.standing = false;
+      if (!tile.faceUp) tile.yaw += Math.PI;
       const placement = resolveTablePlacement(tile.id, x, z, tile.yaw);
       tile.layer = placement.layer; tile.depthBias = placement.depthBias;
       tile.position = { x, y: placement.y, z };

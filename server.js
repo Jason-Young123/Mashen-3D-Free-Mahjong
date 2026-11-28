@@ -202,6 +202,8 @@ function getHandSeat(x, z) {
   const cross = [x, z, -x, -z], along = [ -z, x, z, -x ];
   for (let seat = 0; seat < 4; seat++) {
     if (cross[seat] < HAND_DIST - .9 || cross[seat] > HAND_DIST + .9) continue;
+    // The centered three-tile-wide strip in front of every seat is always a standing-hand zone.
+    if (Math.abs(along[seat]) <= TILE_W * 1.5) return seat;
     const positions = hands[seat].map((id) => {
       const tile = tiles.get(id);
       return tile ? handAlong(seat, tile.position.x, tile.position.z) : null;
@@ -259,6 +261,10 @@ function removeFromHand(tile, changed) {
 
 function validTablePoint(x, z) {
   return Number.isFinite(x) && Number.isFinite(z) && Math.abs(x) <= TABLE_LIMIT && Math.abs(z) <= TABLE_LIMIT;
+}
+
+function validTileFootprint(x, z, yaw, standing = false) {
+  return tileFootprint(x, z, yaw, standing).every((point) => Math.abs(point.x) <= TABLE_LIMIT && Math.abs(point.z) <= TABLE_LIMIT);
 }
 
 function finiteTransform(message) {
@@ -351,10 +357,9 @@ function resolveTablePlacement(tileId, x, z, yaw) {
   return { layer, depthBias, y: y + depthBias };
 }
 
-function restoreGrabOrigin(ws, tile) {
+function restoreGrabOriginState(ws, tile, changed) {
   const origin = tile.grabOrigin;
   if (!origin || tile.heldBy !== ws.seat) return false;
-  const changed = [];
   tile.heldBy = null;
   tile.area = origin.area;
   tile.handSeat = origin.handSeat;
@@ -373,9 +378,27 @@ function restoreGrabOrigin(ws, tile) {
     list.splice(index, 0, tile.id);
     layoutHand(origin.handSeat, changed);
   } else changed.push(tile);
+  return true;
+}
+
+function restoreGrabOrigin(ws, tile) {
+  const changed = [];
+  if (!restoreGrabOriginState(ws, tile, changed)) return false;
   broadcastTiles(changed);
   send(ws, { type: 'CANCEL_OK', tileId: tile.id });
   return true;
+}
+
+function restoreGrabOrigins(ws, tileIds) {
+  const changed = [], restored = [];
+  // Reverse order restores the original order when several cards were picked from one hand.
+  for (const tileId of [...tileIds].reverse()) {
+    const tile = tiles.get(String(tileId));
+    if (tile && restoreGrabOriginState(ws, tile, changed)) restored.push(tile.id);
+  }
+  if (changed.length) broadcastTiles(changed);
+  send(ws, { type: 'CANCELS_OK', tileIds: restored });
+  return restored;
 }
 
 function releaseHeldForSeat(seat) {
@@ -474,7 +497,9 @@ function handleMessage(ws, message) {
 
   if (message.type === 'GRAB_TILE') {
     const tile = tiles.get(String(message.tileId));
-    if (!tile || tile.heldBy !== null) return send(ws, { type: 'ACTION_REJECTED', action: 'GRAB_TILE', message: '这张牌正在被其他玩家操作或不存在' });
+    if (!tile || tile.heldBy !== null) return send(ws, { type: 'ACTION_REJECTED', action: 'GRAB_TILE', tileId: String(message.tileId), message: '这张牌正在被其他玩家操作或不存在' });
+    const heldCount = [...tiles.values()].filter((item) => item.heldBy === seat).length;
+    if (heldCount >= 4) return send(ws, { type: 'ACTION_REJECTED', action: 'GRAB_TILE', tileId: tile.id, message: '最多同时拾取 4 张牌' });
     const handIndex = Number.isInteger(tile.handSeat) ? hands[tile.handSeat].indexOf(tile.id) : -1;
     tile.grabOrigin = {
       position: { ...tile.position }, yaw: tile.yaw, faceUp: tile.faceUp, standing: tile.standing,
@@ -505,6 +530,35 @@ function handleMessage(ws, message) {
     return;
   }
 
+  if (message.type === 'CANCEL_GRABS') {
+    const tileIds = Array.isArray(message.tileIds) ? [...new Set(message.tileIds.map(String))].slice(0, 4) : [];
+    if (tileIds.length) restoreGrabOrigins(ws, tileIds);
+    return;
+  }
+
+  if (message.type === 'MOVE_TILES') {
+    const items = Array.isArray(message.tiles) ? message.tiles : [];
+    if (!items.length || items.length > 4) return;
+    const changed = [], seen = new Set();
+    for (const item of items) {
+      const tileId = String(item.tileId || '');
+      const tile = tiles.get(tileId);
+      if (!tile || seen.has(tileId) || tile.heldBy !== seat || !finiteTransform(item) ||
+          !validTileFootprint(item.position.x, item.position.z, item.yaw, true)) return;
+      seen.add(tileId);
+      changed.push({ tile, item });
+    }
+    for (const { tile, item } of changed) {
+      tile.position = { x: item.position.x, y: TABLE_TOP + TILE_H / 2, z: item.position.z };
+      tile.yaw = item.yaw;
+      tile.faceUp = !!item.faceUp;
+      tile.standing = true;
+      tile.revision++;
+    }
+    broadcastTiles(changed.map(({ tile }) => tile));
+    return;
+  }
+
   if (message.type === 'MOVE_TILE') {
     const tile = tiles.get(String(message.tileId));
     if (!tile || tile.heldBy !== seat || !finiteTransform(message)) return;
@@ -514,6 +568,64 @@ function handleMessage(ws, message) {
     tile.standing = true;
     tile.revision++;
     broadcastTiles([tile]);
+    return;
+  }
+
+  if (message.type === 'RELEASE_TILES') {
+    const items = Array.isArray(message.tiles) ? message.tiles : [];
+    const anchor = message.anchor || {};
+    if (items.length < 2 || items.length > 4 || !validTablePoint(anchor.x, anchor.z)) return;
+    const prepared = [], seen = new Set();
+    for (const item of items) {
+      const tileId = String(item.tileId || '');
+      const tile = tiles.get(tileId);
+      if (!tile || seen.has(tileId) || tile.heldBy !== seat || !finiteTransform(item)) return;
+      seen.add(tileId);
+      prepared.push({ tile, item });
+    }
+    const handSeat = getHandSeat(anchor.x, anchor.z);
+    const changed = [];
+    if (handSeat >= 0) {
+      const list = hands[handSeat];
+      const along = handAlong(handSeat, anchor.x, anchor.z);
+      const index = Math.max(0, Math.min(list.length, Math.round(along / HAND_GAP + (list.length - 1) / 2)));
+      const ids = [];
+      for (const { tile, item } of prepared) {
+        tile.heldBy = null;
+        tile.yaw = SEAT_YAW[handSeat];
+        tile.faceUp = !!item.faceUp;
+        tile.hiddenForSeat = handSeat;
+        tile.layer = 0; tile.depthBias = 0;
+        tile.area = 'hand'; tile.handSeat = handSeat; tile.standing = true;
+        delete tile.grabOrigin;
+        tile.revision++;
+        ids.push(tile.id);
+        changed.push(tile);
+      }
+      list.splice(index, 0, ...ids);
+      layoutHand(handSeat, changed);
+    } else {
+      for (const { tile, item } of prepared) {
+        const x = item.position.x, z = item.position.z;
+        if (!validTablePoint(x, z) || !validTileFootprint(x, z, item.yaw, false)) {
+          return send(ws, { type: 'ACTION_REJECTED', action: 'RELEASE_TILES', message: '多张牌必须完整放在麻将桌范围内' });
+        }
+      }
+      for (const { tile, item } of prepared) {
+        const x = item.position.x, z = item.position.z;
+        tile.heldBy = null;
+        tile.yaw = item.yaw;
+        tile.faceUp = !!item.faceUp;
+        tile.area = 'table'; tile.handSeat = null; tile.hiddenForSeat = null; tile.standing = false;
+        delete tile.grabOrigin;
+        const placement = resolveTablePlacement(tile.id, x, z, tile.yaw);
+        tile.layer = placement.layer; tile.depthBias = placement.depthBias;
+        tile.position = { x, y: placement.y, z };
+        tile.revision++;
+        changed.push(tile);
+      }
+    }
+    broadcastTiles(changed);
     return;
   }
 

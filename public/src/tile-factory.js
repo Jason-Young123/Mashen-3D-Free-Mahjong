@@ -96,8 +96,9 @@ export async function createTileFactory(renderer) {
     const material = mesh?.userData?.faceMaterial;
     if (!material || mesh.userData.concealed) highlighted = false;
     if (!material || mesh.userData.highlighted === highlighted) return;
-    material.emissive.set(highlighted ? '#ffd54a' : '#000000');
-    material.emissiveIntensity = highlighted ? .72 : 0;
+    material.color.set(highlighted ? '#4A96C8' : '#ffffff').multiplyScalar(faceBrightness);
+    material.emissive.set(highlighted ? '#2B79A8' : '#000000');
+    material.emissiveIntensity = highlighted ? .30 : 0;
     mesh.userData.highlighted = highlighted;
   }
 
@@ -111,7 +112,10 @@ export async function createTileFactory(renderer) {
   function setBackColor(color) { backMaterial.color.set(color); }
   function setFaceBrightness(value) {
     faceBrightness = Math.max(.35, Math.min(1.6, Number(value) || 1));
-    for (const mesh of meshes) mesh.userData.faceMaterial?.color.setScalar(faceBrightness);
+    for (const mesh of meshes) {
+      const material = mesh.userData.faceMaterial;
+      if (material) material.color.set(mesh.userData.highlighted ? '#347fb5' : '#ffffff').multiplyScalar(faceBrightness);
+    }
   }
 
   function dispose() {

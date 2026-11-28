@@ -1,14 +1,14 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { createTileFactory, tileQuaternion } from './tile-factory.js?v=0.0.3';
+import { createTileFactory, tileQuaternion } from './tile-factory.js?v=0.0.4';
 
 const SEAT_NAMES = ['东', '南', '西', '北'];
 const SEAT_YAW = [Math.PI / 2, 0, -Math.PI / 2, Math.PI];
 const DEFAULT_CAMERA_POSITIONS = [[23, 17, 0], [0, 17, 23], [-23, 17, 0], [0, 17, -23]];
 const DEFAULT_TABLE_COLOR = '#176B45';
 const TABLE_TOP = .45, TABLE_LIMIT = 10.55, TILE_H = 1.1, TILE_D = .5;
-const HAND_DIST = 9.2, HAND_GAP = .84;
+const HAND_DIST = 9.2, HAND_GAP = .84, HAND_CENTER_HALF = .8 * 1.5;
 const DICE_FACE_VALUES = [6, 1, 2, 5, 3, 4];
 const DICE_FACE_NORMALS = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, -1)];
 const DICE_UP = new THREE.Vector3(0, 1, 0);
@@ -63,7 +63,7 @@ let diceMeshes = [], diceFaceMaterials = [], diceRolling = false, diceRollStart 
 let dealerSeat = null;
 const actionEffects = [null, null, null, null], actionTimers = [null, null, null, null];
 const scoreEffects = [null, null, null, null], scoreTimers = [null, null, null, null];
-let ws, connected = false, heldId = null, pendingGrabId = null;
+let ws, connected = false, heldIds = [], pendingGrabIds = new Set();
 let hoveredTileId = null, lastMoveSent = 0;
 let tiles = new Map(), tileMeshes = new Map(), players = [null, null, null, null], scores = [0, 0, 0, 0];
 let roundNumber = 1, roundHistory = [], ledgerVisible = false, activeNextRoundProposal = null;
@@ -344,6 +344,18 @@ function buildTable() {
     outline.rotation.x = -Math.PI / 2;
     outline.position.set(zone.x, TABLE_TOP + .012, zone.z);
     tableGroup.add(outline);
+  }
+  const centerHandGuide = new THREE.LineDashedMaterial({ color: '#9bdcff', transparent: true, opacity: .9, dashSize: .16, gapSize: .12, depthWrite: false });
+  const guideY = TABLE_TOP + .025, inner = HAND_DIST - .9, outer = HAND_DIST + .9, half = HAND_CENTER_HALF;
+  const guideSegments = [
+    [[inner, guideY, -half], [outer, guideY, -half]], [[inner, guideY, half], [outer, guideY, half]],
+    [[-half, guideY, inner], [-half, guideY, outer]], [[half, guideY, inner], [half, guideY, outer]],
+    [[-outer, guideY, -half], [-inner, guideY, -half]], [[-outer, guideY, half], [-inner, guideY, half]],
+    [[-half, guideY, -outer], [-half, guideY, -inner]], [[half, guideY, -outer], [half, guideY, -inner]],
+  ];
+  for (const [a, b] of guideSegments) {
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...a), new THREE.Vector3(...b)]), centerHandGuide);
+    line.computeLineDistances(); tableGroup.add(line);
   }
   scene.add(tableGroup);
 }
@@ -871,22 +883,23 @@ function isHighlightableTile(tile) {
 }
 
 function updateMatchingHighlights() {
-  const selected = heldState();
-  const hasSelected = !!selected && !selected.concealed && selected.type !== 'unknown';
+  const selected = getHeldTiles().filter((tile) => !tile.concealed && tile.type !== 'unknown');
   for (const [id, tile] of tiles) {
     const mesh = tileMeshes.get(id);
     if (!mesh) continue;
-    const highlighted = hasSelected && id !== selected.id && isHighlightableTile(tile) &&
-      tile.type === selected.type && String(tile.value) === String(selected.value);
+    const highlighted = selected.length > 0 && !heldIds.includes(id) && isHighlightableTile(tile) &&
+      selected.some((held) => tile.type === held.type && String(tile.value) === String(held.value));
     tileFactory.setHighlighted(mesh, !!highlighted);
   }
+  const hovered = hoveredTileId ? tileMeshes.get(hoveredTileId) : null;
+  if (hovered && !hovered.userData?.highlighted && hovered.material?.[4]?.emissive) hovered.material[4].emissive.set('#4b3a18');
 }
 
 function clearTileMeshes() {
   for (const mesh of tileMeshes.values()) {
     tileGroup.remove(mesh); tileFactory.disposeMesh(mesh);
   }
-  tileMeshes.clear(); tiles.clear(); heldId = null; pendingGrabId = null;
+  tileMeshes.clear(); tiles.clear(); heldIds = []; pendingGrabIds.clear();
   hoveredTileId = null;
   cursorDot.visible = false;
 }
@@ -903,6 +916,7 @@ function applyTableState(snapshot) {
   else finishDiceRoll(diceState.rollId || 0, diceState.values || [1, 1]);
   for (const tile of snapshot.tiles || []) {
     tiles.set(tile.id, tile);
+    if (tile.heldBy === mySeat) heldIds.push(tile.id);
     const mesh = tileFactory.create(tile);
     tileMeshes.set(tile.id, mesh); tileGroup.add(mesh);
     updateTilePose(tile, true);
@@ -916,8 +930,9 @@ function applyTileUpdate(tile) {
   const previous = tiles.get(tile.id);
   if (!previous) return;
   tiles.set(tile.id, tile);
-  if (!tile.heldBy && heldId === tile.id) heldId = null;
-  if (tile.heldBy === mySeat) heldId = tile.id;
+  const heldIndex = heldIds.indexOf(tile.id);
+  if (tile.heldBy === mySeat && heldIndex < 0) heldIds.push(tile.id);
+  else if (tile.heldBy !== mySeat && heldIndex >= 0) heldIds.splice(heldIndex, 1);
   if (previous.type !== tile.type || previous.value !== tile.value) {
     const oldMesh = tileMeshes.get(tile.id);
     if (oldMesh) { tileGroup.remove(oldMesh); tileFactory.disposeMesh(oldMesh); }
@@ -987,17 +1002,24 @@ function connect() {
       updateRoundDisplay(); renderLedger();
       showCenterNotice(`全员确认通过 · 第 ${roundNumber} 局开始`, 3000);
     } else if (message.type === 'GRAB_OK') {
-      pendingGrabId = null;
-      if (tiles.get(message.tileId)?.heldBy === mySeat) {
-        heldId = message.tileId;
-        updateHeldAtPointer(true);
-      }
+      pendingGrabIds.delete(message.tileId);
+      if (tiles.get(message.tileId)?.heldBy === mySeat && !heldIds.includes(message.tileId)) heldIds.push(message.tileId);
+      updateHeldAtPointer(true);
+      updateMatchingHighlights();
     } else if (message.type === 'CANCEL_OK') {
-      if (heldId === message.tileId) heldId = null;
-      if (pendingGrabId === message.tileId) pendingGrabId = null;
+      heldIds = heldIds.filter((id) => id !== message.tileId);
+      pendingGrabIds.delete(message.tileId);
+      updateMatchingHighlights();
       showToast('已撤销拾取', 700);
+    } else if (message.type === 'CANCELS_OK') {
+      const cancelled = new Set(message.tileIds || []);
+      heldIds = heldIds.filter((id) => !cancelled.has(id));
+      for (const id of cancelled) pendingGrabIds.delete(id);
+      updateMatchingHighlights();
+      showToast('已撤销全部拾取', 700);
     } else if (message.type === 'ACTION_REJECTED') {
-      pendingGrabId = null;
+      if (message.tileId) pendingGrabIds.delete(message.tileId);
+      updateMatchingHighlights();
       showToast(message.message || '操作未成功');
     } else if (message.type === 'ERROR') {
       showToast(message.message || '加入失败', 2500);
@@ -1029,14 +1051,15 @@ function isOnTable(point) {
 function tileAtPointer() {
   if (!pointerInside) return null;
   raycaster.setFromCamera(pointerNdc, camera);
-  const intersections = raycaster.intersectObjects([...tileMeshes.values()], false);
+  const candidates = [...tileMeshes.values()].filter((mesh) => !heldIds.includes(mesh.userData.tileId));
+  const intersections = raycaster.intersectObjects(candidates, false);
   return intersections.length ? { id: intersections[0].object.userData.tileId, point: intersections[0].point.clone() } : null;
 }
 
 function updateCursorAndHover() {
   if (!pointerInside) { cursorDot.visible = false; setHover(null); return; }
   const hit = tileAtPointer();
-  if (heldId) {
+  if (heldIds.length) {
     const point = tablePoint();
     if (point && isOnTable(point)) {
       cursorDot.visible = true; cursorDot.position.set(point.x, TABLE_TOP + .035, point.z);
@@ -1070,58 +1093,119 @@ function updateCursorAndHover() {
 function setHover(id) {
   if (hoveredTileId === id) return;
   const old = hoveredTileId ? tileMeshes.get(hoveredTileId) : null;
-  if (old?.material?.[4]?.emissive) old.material[4].emissive.set('#000000');
+  if (old?.userData?.highlighted) tileFactory.setHighlighted(old, true);
+  else if (old?.material?.[4]?.emissive) old.material[4].emissive.set('#000000');
   hoveredTileId = id;
   const next = id ? tileMeshes.get(id) : null;
-  if (next?.material?.[4]?.emissive) next.material[4].emissive.set('#4b3a18');
+  if (next?.material?.[4]?.emissive && !next.userData?.highlighted) next.material[4].emissive.set('#4b3a18');
 }
 
 function requestGrab(id) {
-  if (!id || heldId || pendingGrabId) return;
-  pendingGrabId = id;
+  if (!id || heldIds.includes(id) || pendingGrabIds.has(id)) return;
+  if (heldIds.length + pendingGrabIds.size >= 4) return showToast('最多同时拾取 4 张牌', 900);
+  pendingGrabIds.add(id);
   send({ type: 'GRAB_TILE', tileId: id });
 }
 
+function getHeldTiles() {
+  return heldIds.map((id) => tiles.get(id)).filter((tile) => tile && tile.heldBy === mySeat);
+}
+
 function heldState() {
-  return heldId ? tiles.get(heldId) : null;
+  return getHeldTiles()[0] || null;
+}
+
+function seatAlongVector(seat) {
+  if (seat === 0) return { x: 0, z: -1 };
+  if (seat === 1) return { x: 1, z: 0 };
+  if (seat === 2) return { x: 0, z: 1 };
+  return { x: -1, z: 0 };
+}
+
+function heldGroupPositions(point, count) {
+  const direction = seatAlongVector(mySeat);
+  const maxOffset = (count - 1) * HAND_GAP / 2;
+  const radius = Math.hypot(.8 / 2, 1.1 / 2);
+  const limitX = Math.max(0, TABLE_LIMIT - radius - Math.abs(direction.x) * maxOffset);
+  const limitZ = Math.max(0, TABLE_LIMIT - radius - Math.abs(direction.z) * maxOffset);
+  const anchor = count > 1 ? {
+    x: THREE.MathUtils.clamp(point.x, -limitX, limitX),
+    z: THREE.MathUtils.clamp(point.z, -limitZ, limitZ),
+  } : { x: point.x, z: point.z };
+  return Array.from({ length: count }, (_, index) => {
+    const offset = (index - (count - 1) / 2) * HAND_GAP;
+    return { x: anchor.x + direction.x * offset, z: anchor.z + direction.z * offset };
+  }).map((position) => ({ anchor, position }));
 }
 
 function updateHeldAtPointer(forceSend = false) {
-  const tile = heldState();
-  if (!tile || !pointerInside) return;
-  const point = tablePoint();
-  if (!point || !isOnTable(point)) return;
-  const x = point.x, z = point.z;
-  tile.position = { x, y: TABLE_TOP + TILE_H / 2, z };
-  tile.standing = true;
-  const mesh = tileMeshes.get(tile.id);
-  if (mesh) { mesh.position.set(x, tile.position.y, z); mesh.quaternion.copy(tileQuaternion(tile)); }
+  const held = getHeldTiles();
+  if (!held.length) return;
+  let moved = false;
+  if (pointerInside) {
+    const point = tablePoint();
+    if (point && isOnTable(point)) {
+      const placements = heldGroupPositions(point, held.length);
+      for (let i = 0; i < held.length; i++) {
+        const tile = held[i], position = placements[i].position;
+        tile.position = { x: position.x, y: TABLE_TOP + TILE_H / 2, z: position.z };
+        tile.standing = true;
+        const mesh = tileMeshes.get(tile.id);
+        if (mesh) { mesh.position.set(position.x, tile.position.y, position.z); mesh.quaternion.copy(tileQuaternion(tile)); }
+      }
+      moved = true;
+    }
+  }
+  if (!moved && !forceSend) return;
+  const updates = held.map((tile) => ({
+    tileId: tile.id, position: { x: tile.position.x, z: tile.position.z }, yaw: tile.yaw, faceUp: tile.faceUp,
+  }));
   const now = performance.now();
   if (forceSend || now - lastMoveSent >= 48) {
     lastMoveSent = now;
-    send({ type: 'MOVE_TILE', tileId: tile.id, position: { x, z }, yaw: tile.yaw, faceUp: tile.faceUp });
+    if (updates.length === 1) send({ type: 'MOVE_TILE', ...updates[0] });
+    else send({ type: 'MOVE_TILES', tiles: updates });
   }
 }
 
 function releaseAtPointer() {
-  const tile = heldState();
-  if (!tile) return;
+  const held = getHeldTiles();
+  if (!held.length) return;
   const point = tablePoint();
   if (!isOnTable(point)) { showToast('只能放在麻将桌台面上'); return; }
-  send({ type: 'RELEASE_TILE', tileId: tile.id, position: { x: point.x, z: point.z }, yaw: tile.yaw, faceUp: tile.faceUp });
+  if (held.length === 1) {
+    const tile = held[0];
+    send({ type: 'RELEASE_TILE', tileId: tile.id, position: { x: point.x, z: point.z }, yaw: tile.yaw, faceUp: tile.faceUp });
+    return;
+  }
+  const placements = heldGroupPositions(point, held.length);
+  const anchor = placements[0].anchor;
+  const group = held.map((tile, index) => ({
+    tileId: tile.id, position: placements[index].position, yaw: tile.yaw, faceUp: tile.faceUp,
+  }));
+  for (let i = 0; i < held.length; i++) {
+    const tile = held[i], position = placements[i].position;
+    tile.position = { x: position.x, y: TABLE_TOP + TILE_H / 2, z: position.z };
+    const mesh = tileMeshes.get(tile.id);
+    if (mesh) { mesh.position.set(position.x, tile.position.y, position.z); mesh.quaternion.copy(tileQuaternion(tile)); }
+  }
+  send({ type: 'RELEASE_TILES', anchor, tiles: group });
 }
 
 function rotateHeld(direction) {
-  const tile = heldState(); if (!tile) return;
-  tile.yaw += direction * Math.PI / 18;
+  const held = getHeldTiles();
+  if (!held.length) return;
+  for (const tile of held) tile.yaw += direction * Math.PI / 18;
   updateHeldAtPointer(true);
 }
 
 function flipHeld() {
-  const tile = heldState(); if (!tile) return;
-  tile.faceUp = !tile.faceUp;
+  const held = getHeldTiles();
+  if (!held.length) return;
+  const faceUp = !held[0].faceUp;
+  for (const tile of held) tile.faceUp = faceUp;
   updateHeldAtPointer(true);
-  showToast(tile.faceUp ? '已翻为正面' : '已翻为牌背', 700);
+  showToast(faceUp ? '已翻为正面' : '已翻为牌背', 700);
 }
 
 function onPointerDown(event) {
@@ -1135,18 +1219,31 @@ function onPointerDown(event) {
       handleInteractiveClick(interaction);
       return;
     }
-    if (heldId || hit) {
+    if (event.ctrlKey) {
+      if (hit) {
+        event.preventDefault(); event.stopImmediatePropagation();
+        try { canvas.setPointerCapture(event.pointerId); } catch {}
+        requestGrab(hit.id);
+      }
+      return;
+    }
+    if (heldIds.length) {
       event.preventDefault(); event.stopImmediatePropagation();
       try { canvas.setPointerCapture(event.pointerId); } catch {}
-      if (heldId) releaseAtPointer();
-      else requestGrab(hit.id);
+      releaseAtPointer();
+    } else if (pendingGrabIds.size) {
+      return;
+    } else if (hit) {
+      event.preventDefault(); event.stopImmediatePropagation();
+      try { canvas.setPointerCapture(event.pointerId); } catch {}
+      requestGrab(hit.id);
     }
   }
 }
 
 function onPointerMove(event) {
   updatePointer(event);
-  if (heldId) updateHeldAtPointer(false);
+  if (heldIds.length) updateHeldAtPointer(false);
   updateCursorAndHover();
 }
 
@@ -1159,12 +1256,10 @@ function onKeyDown(event) {
     event.preventDefault(); flipHeld();
   } else if (key === 's') {
     event.preventDefault();
-    const tile = heldState();
-    if (tile) {
-      tile.yaw = SEAT_YAW[mySeat]; tile.faceUp = true;
-      const mesh = tileMeshes.get(tile.id);
-      if (mesh) mesh.quaternion.copy(tileQuaternion(tile));
-      send({ type: 'MOVE_TILE', tileId: tile.id, position: { x: tile.position.x, z: tile.position.z }, yaw: tile.yaw, faceUp: tile.faceUp });
+    const held = getHeldTiles();
+    if (held.length) {
+      for (const tile of held) { tile.yaw = SEAT_YAW[mySeat]; tile.faceUp = true; }
+      updateHeldAtPointer(true);
       showToast('已调整为正对自己的手牌状态', 800);
     }
   } else if (key === 'a') {
@@ -1176,9 +1271,10 @@ function onKeyDown(event) {
 
 function onRightPointerDown(event) {
   if (event.button !== 2) return;
+  const tileIds = [...new Set([...heldIds, ...pendingGrabIds])];
+  if (!tileIds.length) return;
   event.preventDefault();
-  const cancelId = heldId || pendingGrabId;
-  if (cancelId) send({ type: 'CANCEL_GRAB', tileId: cancelId });
+  send({ type: 'CANCEL_GRABS', tileIds });
 }
 
 function bindInteraction() {
@@ -1204,7 +1300,7 @@ function animate() {
   const delta = frameClock.getDelta();
   const alpha = 1 - Math.exp(-delta * 18);
   for (const [id, mesh] of tileMeshes) {
-    if (id === heldId) continue;
+    if (heldIds.includes(id)) continue;
     const p = mesh.userData.targetPosition;
     const q = mesh.userData.targetQuaternion;
     if (p) mesh.position.lerp(p, alpha);

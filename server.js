@@ -116,6 +116,7 @@ function seatPlayers() {
 function serializeTile(tile, viewerSeat) {
   const { grabOrigin, hiddenForSeat, ...visible } = tile;
   const concealed = (Number.isInteger(tile.hiddenForSeat) && tile.hiddenForSeat !== viewerSeat) ||
+    (tile.area === 'held' && Number.isInteger(tile.heldBy) && tile.heldBy !== viewerSeat) ||
     (tile.area === 'hand' && tile.standing && tile.handSeat !== viewerSeat);
   if (concealed) return { ...visible, type: 'unknown', value: '?', concealed: true };
   return { ...visible, concealed: false };
@@ -482,7 +483,8 @@ function handleMessage(ws, message) {
     };
     const changed = [];
     removeFromHand(tile, changed);
-    if (tile.area === 'wall' && !tile.faceUp) tile.faceUp = true;
+    tile.faceUp = true;
+    tile.hiddenForSeat = null;
     tile.heldBy = seat;
     tile.area = 'held';
     tile.handSeat = null;
@@ -551,6 +553,26 @@ function handleMessage(ws, message) {
       changed.push(tile);
     }
     broadcastTiles(changed);
+    return;
+  }
+
+  if (message.type === 'SORT_HAND') {
+    const list = hands[seat];
+    if (!list.length) return send(ws, { type: 'HAND_SORTED', count: 0 });
+    const suitOrder = { tiao: 0, tong: 1, wan: 2, feng: 3 };
+    const honorOrder = ['東', '南', '西', '北', '中', '發', '白'];
+    list.sort((leftId, rightId) => {
+      const left = tiles.get(leftId), right = tiles.get(rightId);
+      if (!left || !right) return left ? -1 : right ? 1 : 0;
+      const leftOrder = suitOrder[left.type] ?? 99, rightOrder = suitOrder[right.type] ?? 99;
+      if (leftOrder !== rightOrder) return leftOrder - rightOrder;
+      if (left.type === 'feng') return honorOrder.indexOf(left.value) - honorOrder.indexOf(right.value);
+      return Number(left.value) - Number(right.value);
+    });
+    const changed = [];
+    layoutHand(seat, changed);
+    broadcastTiles(changed);
+    send(ws, { type: 'HAND_SORTED', count: list.length });
     return;
   }
 

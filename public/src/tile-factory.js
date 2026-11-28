@@ -92,6 +92,15 @@ export async function createTileFactory(renderer) {
     mesh.userData.concealed = concealed;
   }
 
+  function setHighlighted(mesh, highlighted) {
+    const material = mesh?.userData?.faceMaterial;
+    if (!material || mesh.userData.concealed) highlighted = false;
+    if (!material || mesh.userData.highlighted === highlighted) return;
+    material.emissive.set(highlighted ? '#ffd54a' : '#000000');
+    material.emissiveIntensity = highlighted ? .72 : 0;
+    mesh.userData.highlighted = highlighted;
+  }
+
   function disposeMesh(mesh) {
     meshes.delete(mesh);
     if (mesh.userData.faceTexture) mesh.userData.faceTexture.dispose();
@@ -110,7 +119,7 @@ export async function createTileFactory(renderer) {
     sideTexture.dispose(); backTexture.dispose(); questionTexture.dispose(); atlas.dispose();
   }
 
-  return { create, setConcealed, disposeMesh, setBackColor, setFaceBrightness, dispose };
+  return { create, setConcealed, setHighlighted, disposeMesh, setBackColor, setFaceBrightness, dispose };
 }
 
 export function tileQuaternion(tile) {

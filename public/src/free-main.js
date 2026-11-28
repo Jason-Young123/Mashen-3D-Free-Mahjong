@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { createTileFactory, tileQuaternion } from './tile-factory.js?v=0.0.2';
+import { createTileFactory, tileQuaternion } from './tile-factory.js?v=0.0.3';
 
 const SEAT_NAMES = ['东', '南', '西', '北'];
 const SEAT_YAW = [Math.PI / 2, 0, -Math.PI / 2, Math.PI];
@@ -35,6 +35,9 @@ const dialogConfirm = document.querySelector('#dialogConfirm');
 const dialogCancel = document.querySelector('#dialogCancel');
 const ledgerToggle = document.querySelector('#ledgerToggle');
 const ledgerPanel = document.querySelector('#ledgerPanel');
+const sortHandButton = document.querySelector('#sortHandBtn');
+const stylePanel = document.querySelector('#stylePanel');
+const stylePanelToggle = document.querySelector('#stylePanelToggle');
 const ledgerScroll = document.querySelector('#ledgerScroll');
 const scoreboardRoot = document.querySelector('#scoreboards');
 const socialEffectsRoot = document.querySelector('#socialEffects');
@@ -861,6 +864,24 @@ function updateTilePose(tile, immediate = false) {
   }
 }
 
+function isHighlightableTile(tile) {
+  if (!tile || tile.concealed || tile.type === 'unknown' || !tile.faceUp || tile.heldBy !== null && tile.heldBy !== undefined) return false;
+  if (tile.area === 'table' && !tile.standing) return true;
+  return tile.area === 'hand' && tile.standing && tile.handSeat === mySeat;
+}
+
+function updateMatchingHighlights() {
+  const selected = heldState();
+  const hasSelected = !!selected && !selected.concealed && selected.type !== 'unknown';
+  for (const [id, tile] of tiles) {
+    const mesh = tileMeshes.get(id);
+    if (!mesh) continue;
+    const highlighted = hasSelected && id !== selected.id && isHighlightableTile(tile) &&
+      tile.type === selected.type && String(tile.value) === String(selected.value);
+    tileFactory.setHighlighted(mesh, !!highlighted);
+  }
+}
+
 function clearTileMeshes() {
   for (const mesh of tileMeshes.values()) {
     tileGroup.remove(mesh); tileFactory.disposeMesh(mesh);
@@ -886,6 +907,7 @@ function applyTableState(snapshot) {
     tileMeshes.set(tile.id, mesh); tileGroup.add(mesh);
     updateTilePose(tile, true);
   }
+  updateMatchingHighlights();
   renderScoreboards();
   setStatus(`已连接 · ${players.filter(Boolean).length}/4 人在线`, true);
 }
@@ -927,6 +949,9 @@ function connect() {
       applyTableState(message);
     } else if (message.type === 'TILES_UPDATE') {
       for (const tile of message.tiles) applyTileUpdate(tile);
+      updateMatchingHighlights();
+    } else if (message.type === 'HAND_SORTED') {
+      showToast(message.count ? '手牌已按牌型整理' : '当前没有可整理的手牌', 1000);
     } else if (message.type === 'PLAYERS') {
       updatePlayers(message.players);
     } else if (message.type === 'SCORES_UPDATE') {
@@ -1204,6 +1229,13 @@ function resetMainView() {
 function bindButtons() {
   shuffleButton.addEventListener('click', () => send({ type: 'NEXT_ROUND_REQUEST' }));
   ledgerToggle.addEventListener('click', () => setLedgerVisible(!ledgerVisible));
+  sortHandButton.addEventListener('click', () => send({ type: 'SORT_HAND' }));
+  stylePanelToggle.addEventListener('click', () => {
+    const collapsed = stylePanel.classList.toggle('collapsed');
+    stylePanelToggle.textContent = collapsed ? '›' : '‹';
+    stylePanelToggle.setAttribute('aria-expanded', String(!collapsed));
+    stylePanelToggle.title = collapsed ? '展开视角风格' : '收起视角风格';
+  });
   scoreEditInput.addEventListener('input', updateScoreEditPreview);
   document.querySelectorAll('[data-score-mode]').forEach((button) => button.addEventListener('click', () => setScoreEditMode(button.dataset.scoreMode)));
   scoreEditCancel.addEventListener('click', closeScoreEditor);

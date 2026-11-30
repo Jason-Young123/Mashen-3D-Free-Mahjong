@@ -198,20 +198,22 @@ function sanitizeName(value) {
   return String(value ?? '玩家').replace(/[\u0000-\u001f\u007f<>]/g, '').trim().slice(0, 12) || '玩家';
 }
 
-function getHandSeat(x, z) {
-  const cross = [x, z, -x, -z], along = [ -z, x, z, -x ];
+function handZoneHalfWidth(seat) {
+  const count = hands[seat].length;
+  return Math.max(3 * TILE_W, (count + 2) * HAND_GAP) / 2;
+}
+
+function getHandSeat(x, z, groupItems = null) {
+  const cross = [x, z, -x, -z];
   for (let seat = 0; seat < 4; seat++) {
     if (cross[seat] < HAND_DIST - .9 || cross[seat] > HAND_DIST + .9) continue;
-    // The centered three-tile-wide strip in front of every seat is always a standing-hand zone.
-    if (Math.abs(along[seat]) <= TILE_W * 1.5) return seat;
-    const positions = hands[seat].map((id) => {
-      const tile = tiles.get(id);
-      return tile ? handAlong(seat, tile.position.x, tile.position.z) : null;
-    }).filter((value) => value !== null);
-    const min = positions.length ? Math.min(...positions) : 0;
-    const max = positions.length ? Math.max(...positions) : 0;
-    const handEdgeExtension = TILE_W / 2 + TILE_W;
-    if (along[seat] >= min - handEdgeExtension && along[seat] <= max + handEdgeExtension) return seat;
+    const along = Array.isArray(groupItems) && groupItems.length
+      ? groupItems.flatMap((item) => tileFootprint(item.position.x, item.position.z, item.yaw, true).map((point) => handAlong(seat, point.x, point.z)))
+      : [handAlong(seat, x, z)];
+    const min = Math.min(...along), max = Math.max(...along);
+    const halfWidth = handZoneHalfWidth(seat);
+    // A multi-tile group snaps as a whole as soon as either outer tile footprint enters the zone.
+    if (min <= halfWidth && max >= -halfWidth) return seat;
   }
   return -1;
 }
@@ -586,10 +588,13 @@ function handleMessage(ws, message) {
       seen.add(tileId);
       prepared.push({ tile, item });
     }
-    const handSeat = getHandSeat(anchor.x, anchor.z);
+    const handSeat = getHandSeat(anchor.x, anchor.z, items);
     const changed = [];
     if (handSeat >= 0) {
       const list = hands[handSeat];
+      if (list.length + prepared.length > 25) {
+        return send(ws, { type: 'ACTION_REJECTED', action: 'RELEASE_TILES', message: '手牌区超出桌面范围' });
+      }
       const along = handAlong(handSeat, anchor.x, anchor.z);
       const index = Math.max(0, Math.min(list.length, Math.round(along / HAND_GAP + (list.length - 1) / 2)));
       const ids = [];
@@ -640,6 +645,9 @@ function handleMessage(ws, message) {
     if (!validTablePoint(x, z)) return send(ws, { type: 'ACTION_REJECTED', action: 'RELEASE_TILE', message: '只能放在麻将桌台面上' });
     const changed = [];
     const handSeat = getHandSeat(x, z);
+    if (handSeat >= 0 && hands[handSeat].length + 1 > 25) {
+      return send(ws, { type: 'ACTION_REJECTED', action: 'RELEASE_TILE', message: '手牌区超出桌面范围' });
+    }
     tile.heldBy = null;
     tile.yaw = message.yaw;
     tile.faceUp = !!message.faceUp;
@@ -670,6 +678,38 @@ function handleMessage(ws, message) {
       changed.push(tile);
     }
     broadcastTiles(changed);
+    return;
+  }
+
+  if (message.type === 'REVEAL_HAND') {
+    const handIds = [...hands[seat]];
+    hands[seat] = [];
+    const changed = [];
+    for (const tileId of handIds) {
+      const tile = tiles.get(tileId);
+      if (!tile || tile.heldBy !== null || tile.area !== 'hand' || tile.handSeat !== seat) continue;
+      tile.heldBy = null;
+      tile.area = 'table';
+      tile.handSeat = null;
+      tile.hiddenForSeat = null;
+      tile.standing = false;
+      tile.faceUp = true;
+      tile.yaw = SEAT_YAW[seat];
+      tile.layer = 0;
+      tile.depthBias = 0;
+      tile.position = { x: tile.position.x, y: TABLE_TOP + TILE_HALF_D, z: tile.position.z };
+      delete tile.grabOrigin;
+      tile.revision++;
+      changed.push(tile);
+    }
+    for (const tile of changed) {
+      const placement = resolveTablePlacement(tile.id, tile.position.x, tile.position.z, tile.yaw);
+      tile.layer = placement.layer;
+      tile.depthBias = placement.depthBias;
+      tile.position.y = placement.y;
+    }
+    broadcastTiles(changed);
+    send(ws, { type: 'HAND_REVEALED', count: changed.length });
     return;
   }
 

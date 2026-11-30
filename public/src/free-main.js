@@ -7,8 +7,8 @@ const SEAT_NAMES = ['东', '南', '西', '北'];
 const SEAT_YAW = [Math.PI / 2, 0, -Math.PI / 2, Math.PI];
 const DEFAULT_CAMERA_POSITIONS = [[23, 17, 0], [0, 17, 23], [-23, 17, 0], [0, 17, -23]];
 const DEFAULT_TABLE_COLOR = '#176B45';
-const TABLE_TOP = .45, TABLE_LIMIT = 10.55, TILE_H = 1.1, TILE_D = .5;
-const HAND_DIST = 9.2, HAND_GAP = .84, HAND_CENTER_HALF = .8 * 1.5;
+const TABLE_TOP = .45, TABLE_LIMIT = 10.55, TILE_W = .8, TILE_H = 1.1, TILE_D = .5;
+const HAND_DIST = 9.2, HAND_GAP = TILE_W + .04;
 const DICE_FACE_VALUES = [6, 1, 2, 5, 3, 4];
 const DICE_FACE_NORMALS = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, -1)];
 const DICE_UP = new THREE.Vector3(0, 1, 0);
@@ -36,6 +36,7 @@ const dialogCancel = document.querySelector('#dialogCancel');
 const ledgerToggle = document.querySelector('#ledgerToggle');
 const ledgerPanel = document.querySelector('#ledgerPanel');
 const sortHandButton = document.querySelector('#sortHandBtn');
+const revealHandButton = document.querySelector('#revealHandBtn');
 const stylePanel = document.querySelector('#stylePanel');
 const stylePanelToggle = document.querySelector('#stylePanelToggle');
 const ledgerScroll = document.querySelector('#ledgerScroll');
@@ -57,6 +58,7 @@ const actionButtons = document.querySelectorAll('.action-btn');
 
 let scene, camera, renderer, controls, tileFactory;
 let tableGroup, tileGroup, cursorDot, cursorMaterial, feltMaterial, feltTexture;
+let handGuideMaterial = null, handGuideLines = [[], [], [], []], handGuideCounts = [-1, -1, -1, -1];
 let backgroundMaterials = [];
 let interactiveMeshes = [], dealerMarkerBases = [], mainArrowGroup = null;
 let diceMeshes = [], diceFaceMaterials = [], diceRolling = false, diceRollStart = 0, diceRollDuration = 0, diceRollId = 0, diceValues = [1, 1], diceVelocities = [], diceTargetQuaternions = [], diceSettleStartQuaternions = [], diceSettleStartY = [], diceSettleStarted = false, diceVisualSettled = true;
@@ -307,6 +309,48 @@ function updateDiceAnimation(delta, now) {
   }
 }
 
+function handZoneHalfWidth(count) {
+  return Math.max(3 * TILE_W, (count + 2) * HAND_GAP) / 2;
+}
+
+function handGuideSegments(seat, halfWidth) {
+  const y = TABLE_TOP + .025, guideDepth = 1.2, inner = HAND_DIST - guideDepth / 2, outer = HAND_DIST + guideDepth / 2;
+  if (seat === 0) return [
+    [[inner, y, -halfWidth], [outer, y, -halfWidth]],
+    [[inner, y, halfWidth], [outer, y, halfWidth]],
+  ];
+  if (seat === 1) return [
+    [[-halfWidth, y, inner], [-halfWidth, y, outer]],
+    [[halfWidth, y, inner], [halfWidth, y, outer]],
+  ];
+  if (seat === 2) return [
+    [[-outer, y, -halfWidth], [-inner, y, -halfWidth]],
+    [[-outer, y, halfWidth], [-inner, y, halfWidth]],
+  ];
+  return [
+    [[-halfWidth, y, -outer], [-halfWidth, y, -inner]],
+    [[halfWidth, y, -outer], [halfWidth, y, -inner]],
+  ];
+}
+
+function updateHandZoneGuides() {
+  if (!handGuideMaterial) return;
+  for (let seat = 0; seat < 4; seat++) {
+    const count = [...tiles.values()].filter((tile) => tile.area === 'hand' && tile.standing && tile.handSeat === seat).length;
+    if (handGuideCounts[seat] === count) continue;
+    handGuideCounts[seat] = count;
+    const segments = handGuideSegments(seat, handZoneHalfWidth(count));
+    for (let index = 0; index < 2; index++) {
+      const line = handGuideLines[seat][index];
+      if (!line) continue;
+      const previousGeometry = line.geometry;
+      line.geometry = new THREE.BufferGeometry().setFromPoints(segments[index].map((point) => new THREE.Vector3(...point)));
+      line.computeLineDistances();
+      previousGeometry.dispose();
+    }
+  }
+}
+
 function buildTable() {
   tableGroup = new THREE.Group();
   const woodTexture = makeWoodTexture(); woodTexture.repeat.set(2, 2);
@@ -345,17 +389,17 @@ function buildTable() {
     outline.position.set(zone.x, TABLE_TOP + .012, zone.z);
     tableGroup.add(outline);
   }
-  const centerHandGuide = new THREE.LineDashedMaterial({ color: '#9bdcff', transparent: true, opacity: .9, dashSize: .16, gapSize: .12, depthWrite: false });
-  const guideY = TABLE_TOP + .025, inner = HAND_DIST - .9, outer = HAND_DIST + .9, half = HAND_CENTER_HALF;
-  const guideSegments = [
-    [[inner, guideY, -half], [outer, guideY, -half]], [[inner, guideY, half], [outer, guideY, half]],
-    [[-half, guideY, inner], [-half, guideY, outer]], [[half, guideY, inner], [half, guideY, outer]],
-    [[-outer, guideY, -half], [-inner, guideY, -half]], [[-outer, guideY, half], [-inner, guideY, half]],
-    [[-half, guideY, -outer], [-half, guideY, -inner]], [[half, guideY, -outer], [half, guideY, -inner]],
-  ];
-  for (const [a, b] of guideSegments) {
-    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...a), new THREE.Vector3(...b)]), centerHandGuide);
-    line.computeLineDistances(); tableGroup.add(line);
+  handGuideMaterial = new THREE.LineDashedMaterial({ color: '#a9bfcc', transparent: true, opacity: .52, dashSize: .16, gapSize: .12, depthWrite: false });
+  handGuideLines = [[], [], [], []];
+  handGuideCounts = [-1, -1, -1, -1];
+  for (let seat = 0; seat < 4; seat++) {
+    for (const segment of handGuideSegments(seat, handZoneHalfWidth(0))) {
+      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(segment.map((point) => new THREE.Vector3(...point))), handGuideMaterial);
+      line.computeLineDistances();
+      line.visible = seat === mySeat;
+      tableGroup.add(line);
+      handGuideLines[seat].push(line);
+    }
   }
   scene.add(tableGroup);
 }
@@ -922,6 +966,7 @@ function applyTableState(snapshot) {
     updateTilePose(tile, true);
   }
   updateMatchingHighlights();
+  updateHandZoneGuides();
   renderScoreboards();
   setStatus(`已连接 · ${players.filter(Boolean).length}/4 人在线`, true);
 }
@@ -974,8 +1019,11 @@ function connect() {
     } else if (message.type === 'TILES_UPDATE') {
       for (const tile of message.tiles) applyTileUpdate(tile);
       updateMatchingHighlights();
+      updateHandZoneGuides();
     } else if (message.type === 'HAND_SORTED') {
       showToast(message.count ? '手牌已按牌型整理' : '当前没有可整理的手牌', 1000);
+    } else if (message.type === 'HAND_REVEALED') {
+      showToast(message.count ? `已将 ${message.count} 张手牌明置在桌面上` : '当前没有可明置的手牌', 1400);
     } else if (message.type === 'PLAYERS') {
       updatePlayers(message.players);
     } else if (message.type === 'SCORES_UPDATE') {
@@ -1335,6 +1383,18 @@ function bindButtons() {
   shuffleButton.addEventListener('click', () => send({ type: 'NEXT_ROUND_REQUEST' }));
   ledgerToggle.addEventListener('click', () => setLedgerVisible(!ledgerVisible));
   sortHandButton.addEventListener('click', () => send({ type: 'SORT_HAND' }));
+  revealHandButton.addEventListener('click', () => {
+    const count = [...tiles.values()].filter((tile) => tile.area === 'hand' && tile.standing && tile.handSeat === mySeat).length;
+    if (!count) return showToast('当前没有可明置的手牌', 1000);
+    openDialog({
+      title: '确认明牌？',
+      message: `即将把你桌前立起手牌区的 ${count} 张牌全部翻为正面并平放在桌面上，所有玩家都将看到这些牌面。此操作不可撤销。`,
+      confirmText: '确认明牌',
+      cancelText: '取消',
+      onConfirm: () => { closeDialog(); send({ type: 'REVEAL_HAND' }); },
+      onCancel: closeDialog,
+    });
+  });
   stylePanelToggle.addEventListener('click', () => {
     const collapsed = stylePanel.classList.toggle('collapsed');
     stylePanelToggle.textContent = collapsed ? '›' : '‹';

@@ -5,17 +5,17 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
 
+import {
+  TILE_W, TILE_H, TILE_D, TABLE_TOP, SEAT_YAW,
+  handPosition, finiteTransform, validTablePoint, validTileFootprint, resolveTablePlacement, planTilePlacement,
+} from './public/src/tile-placement.js';
+
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const MODULES_DIR = path.join(ROOT, 'node_modules');
 const PORT = Number.parseInt(process.env.PORT || '8080', 10);
 const SEATS = ['东', '南', '西', '北'];
-const TILE_W = 0.8, TILE_H = 1.1, TILE_D = 0.5;
-const TABLE_TOP = 0.45, WALL_OFFSET = 7.6, WALL_GAP = TILE_W + 0.015;
-const TILE_HALF_W = TILE_W / 2, TILE_HALF_L = TILE_H / 2, TILE_HALF_D = TILE_D / 2, STACK_OVERLAP_THRESHOLD = 0.40;
-const DEPTH_BIAS_STEP = 0.00025;
-const HAND_DIST = 9.2, HAND_GAP = TILE_W + 0.04, TABLE_LIMIT = 10.55;
-const SEAT_YAW = [Math.PI / 2, 0, -Math.PI / 2, Math.PI];
+const WALL_OFFSET = 7.6, WALL_GAP = TILE_W + 0.015, TILE_HALF_D = TILE_D / 2;
 const clients = new Set();
 const players = [null, null, null, null];
 let hands = [[], [], [], []];
@@ -239,41 +239,6 @@ function sanitizeName(value) {
   return String(value ?? '玩家').replace(/[\u0000-\u001f\u007f<>]/g, '').trim().slice(0, 12) || '玩家';
 }
 
-function handZoneHalfWidth(seat) {
-  const count = hands[seat].length;
-  return Math.max(3 * TILE_W, (count + 2) * HAND_GAP) / 2;
-}
-
-function getHandSeat(x, z, groupItems = null) {
-  const cross = [x, z, -x, -z];
-  for (let seat = 0; seat < 4; seat++) {
-    if (cross[seat] < HAND_DIST - .9 || cross[seat] > HAND_DIST + .9) continue;
-    const along = Array.isArray(groupItems) && groupItems.length
-      ? groupItems.flatMap((item) => tileFootprint(item.position.x, item.position.z, item.yaw, true).map((point) => handAlong(seat, point.x, point.z)))
-      : [handAlong(seat, x, z)];
-    const min = Math.min(...along), max = Math.max(...along);
-    const halfWidth = handZoneHalfWidth(seat);
-    // A multi-tile group snaps as a whole as soon as either outer tile footprint enters the zone.
-    if (min <= halfWidth && max >= -halfWidth) return seat;
-  }
-  return -1;
-}
-
-function handAlong(seat, x, z) {
-  if (seat === 0) return -z;
-  if (seat === 1) return x;
-  if (seat === 2) return z;
-  return -x;
-}
-
-function handPosition(seat, index, count) {
-  const along = (index - (count - 1) / 2) * HAND_GAP;
-  if (seat === 0) return { x: HAND_DIST, y: TABLE_TOP + TILE_H / 2, z: -along };
-  if (seat === 1) return { x: along, y: TABLE_TOP + TILE_H / 2, z: HAND_DIST };
-  if (seat === 2) return { x: -HAND_DIST, y: TABLE_TOP + TILE_H / 2, z: along };
-  return { x: -along, y: TABLE_TOP + TILE_H / 2, z: -HAND_DIST };
-}
-
 function layoutHand(seat, changed) {
   const list = hands[seat];
   for (let i = 0; i < list.length; i++) {
@@ -300,104 +265,6 @@ function removeFromHand(tile, changed) {
   tile.hiddenForSeat = seat;
   tile.handSeat = null;
   layoutHand(seat, changed);
-}
-
-function validTablePoint(x, z) {
-  return Number.isFinite(x) && Number.isFinite(z) && Math.abs(x) <= TABLE_LIMIT && Math.abs(z) <= TABLE_LIMIT;
-}
-
-function validTileFootprint(x, z, yaw, standing = false) {
-  return tileFootprint(x, z, yaw, standing).every((point) => Math.abs(point.x) <= TABLE_LIMIT && Math.abs(point.z) <= TABLE_LIMIT);
-}
-
-function finiteTransform(message) {
-  const p = message.position || {};
-  return Number.isFinite(p.x) && Number.isFinite(p.z) && Number.isFinite(message.yaw) &&
-    Math.abs(p.x) <= TABLE_LIMIT + 0.5 && Math.abs(p.z) <= TABLE_LIMIT + 0.5 &&
-    Math.abs(message.yaw) <= Math.PI * 100;
-}
-
-function tileFootprint(x, z, yaw, standing = false) {
-  const halfW = TILE_HALF_W, halfL = standing ? TILE_HALF_D : TILE_HALF_L;
-  const c = Math.cos(yaw), s = Math.sin(yaw);
-  const ux = { x: c, z: -s }, uz = { x: s, z: c };
-  return [
-    { x: x - ux.x * halfW - uz.x * halfL, z: z - ux.z * halfW - uz.z * halfL },
-    { x: x + ux.x * halfW - uz.x * halfL, z: z + ux.z * halfW - uz.z * halfL },
-    { x: x + ux.x * halfW + uz.x * halfL, z: z + ux.z * halfW + uz.z * halfL },
-    { x: x - ux.x * halfW + uz.x * halfL, z: z - ux.z * halfW + uz.z * halfL },
-  ];
-}
-
-function tileHalfHeight(tile) { return tile.standing ? TILE_HALF_L : TILE_HALF_D; }
-
-function polygonArea(points) {
-  if (points.length < 3) return 0;
-  let area = 0;
-  for (let i = 0; i < points.length; i++) {
-    const a = points[i], b = points[(i + 1) % points.length];
-    area += a.x * b.z - b.x * a.z;
-  }
-  return Math.abs(area) * 0.5;
-}
-
-function edgeSide(a, b, p) {
-  return (b.x - a.x) * (p.z - a.z) - (b.z - a.z) * (p.x - a.x);
-}
-
-function lineIntersection(s, e, a, b) {
-  const ds = edgeSide(a, b, s), de = edgeSide(a, b, e);
-  const t = ds / (ds - de);
-  return { x: s.x + (e.x - s.x) * t, z: s.z + (e.z - s.z) * t };
-}
-
-function intersectionArea(subject, clip) {
-  let output = subject;
-  for (let i = 0; i < clip.length; i++) {
-    const a = clip[i], b = clip[(i + 1) % clip.length], input = output;
-    output = [];
-    if (!input.length) break;
-    let previous = input[input.length - 1], previousInside = edgeSide(a, b, previous) >= -1e-9;
-    for (const current of input) {
-      const currentInside = edgeSide(a, b, current) >= -1e-9;
-      if (currentInside) {
-        if (!previousInside) output.push(lineIntersection(previous, current, a, b));
-        output.push(current);
-      } else if (previousInside) output.push(lineIntersection(previous, current, a, b));
-      previous = current; previousInside = currentInside;
-    }
-  }
-  return polygonArea(output);
-}
-
-function resolveTablePlacement(tileId, x, z, yaw) {
-  const tile = tiles.get(tileId);
-  if (!tile) return { layer: 0, depthBias: 0, y: TABLE_TOP + TILE_HALF_D };
-  const footprint = tileFootprint(x, z, yaw, tile.standing);
-  const footprintArea = polygonArea(footprint);
-  const overlaps = [];
-  let supportTop = TABLE_TOP, layer = 0, maxBias = -DEPTH_BIAS_STEP;
-  for (const other of tiles.values()) {
-    if (other.id === tileId || other.heldBy !== null) continue;
-    const overlap = intersectionArea(footprint, tileFootprint(other.position.x, other.position.z, other.yaw, other.standing));
-    if (overlap <= 1e-5) continue;
-    const ratio = overlap / footprintArea;
-    const stack = ratio > STACK_OVERLAP_THRESHOLD + 1e-9;
-    overlaps.push({ tile: other, ratio, stack });
-    if (stack) {
-      supportTop = Math.max(supportTop, other.position.y + tileHalfHeight(other));
-      layer = Math.max(layer, (other.layer || 0) + 1);
-    }
-  }
-  const halfHeight = tileHalfHeight(tile);
-  const y = supportTop + halfHeight;
-  for (const { tile: other, stack } of overlaps) {
-    if (!stack && Math.abs((other.position.y - tileHalfHeight(other)) - TABLE_TOP) < 0.02 && Math.abs(other.position.y - y) < 0.02) {
-      maxBias = Math.max(maxBias, other.depthBias || 0);
-    }
-  }
-  const depthBias = maxBias < 0 ? 0 : maxBias + DEPTH_BIAS_STEP;
-  return { layer, depthBias, y: y + depthBias };
 }
 
 function restoreGrabOriginState(ws, tile, changed) {
@@ -453,7 +320,7 @@ function releaseHeldForSeat(seat) {
     tile.handSeat = null;
     tile.hiddenForSeat = null;
     tile.standing = false;
-    const placement = resolveTablePlacement(tile.id, tile.position.x, tile.position.z, tile.yaw);
+    const placement = resolveTablePlacement(tiles, tile.id, tile.position.x, tile.position.z, tile.yaw);
     tile.layer = placement.layer; tile.depthBias = placement.depthBias;
     tile.position.y = placement.y;
     delete tile.grabOrigin;
@@ -617,106 +484,38 @@ function handleMessage(ws, message) {
     return;
   }
 
-  if (message.type === 'RELEASE_TILES') {
-    const items = Array.isArray(message.tiles) ? message.tiles : [];
-    const anchor = message.anchor || {};
-    if (items.length < 2 || items.length > 4 || !validTablePoint(anchor.x, anchor.z)) return;
+  if (message.type === 'RELEASE_TILE' || message.type === 'RELEASE_TILES') {
+    const grouped = message.type === 'RELEASE_TILES';
+    const items = grouped ? (Array.isArray(message.tiles) ? message.tiles : []) : [message];
+    const anchor = grouped ? message.anchor || {} : message.position;
+    if (grouped && (items.length < 2 || items.length > 4 || !validTablePoint(anchor.x, anchor.z))) return;
+
     const prepared = [], seen = new Set();
     for (const item of items) {
-      const tileId = String(item.tileId || '');
+      const tileId = String(item?.tileId || '');
       const tile = tiles.get(tileId);
       if (!tile || seen.has(tileId) || tile.heldBy !== seat || !finiteTransform(item)) return;
       seen.add(tileId);
-      prepared.push({ tile, item });
+      prepared.push(tile);
     }
-    const handSeat = getHandSeat(anchor.x, anchor.z, items);
-    const changed = [];
-    if (handSeat >= 0) {
-      const list = hands[handSeat];
-      if (list.length + prepared.length > 25) {
-        return send(ws, { type: 'ACTION_REJECTED', action: 'RELEASE_TILES', message: '手牌区超出桌面范围' });
-      }
-      const along = handAlong(handSeat, anchor.x, anchor.z);
-      const index = Math.max(0, Math.min(list.length, Math.round(along / HAND_GAP + (list.length - 1) / 2)));
-      const ids = [];
-      for (const { tile, item } of prepared) {
-        tile.heldBy = null;
-        tile.yaw = SEAT_YAW[handSeat];
-        tile.faceUp = !!item.faceUp;
-        tile.hiddenForSeat = handSeat;
-        tile.layer = 0; tile.depthBias = 0;
-        tile.area = 'hand'; tile.handSeat = handSeat; tile.standing = true;
-        delete tile.grabOrigin;
-        tile.revision++;
-        ids.push(tile.id);
-        changed.push(tile);
-      }
-      list.splice(index, 0, ...ids);
-      layoutHand(handSeat, changed);
-    } else {
-      for (const { tile, item } of prepared) {
-        const x = item.position.x, z = item.position.z;
-        if (!validTablePoint(x, z) || !validTileFootprint(x, z, item.yaw, false)) {
-          return send(ws, { type: 'ACTION_REJECTED', action: 'RELEASE_TILES', message: '多张牌必须完整放在麻将桌范围内' });
-        }
-      }
-      for (const { tile, item } of prepared) {
-        const x = item.position.x, z = item.position.z;
-        tile.heldBy = null;
-        tile.yaw = item.yaw;
-        tile.faceUp = !!item.faceUp;
-        tile.area = 'table'; tile.handSeat = null; tile.hiddenForSeat = null; tile.standing = false;
-        if (!tile.faceUp) tile.yaw += Math.PI;
-        delete tile.grabOrigin;
-        const placement = resolveTablePlacement(tile.id, x, z, tile.yaw);
-        tile.layer = placement.layer; tile.depthBias = placement.depthBias;
-        tile.position = { x, y: placement.y, z };
-        tile.revision++;
-        changed.push(tile);
-      }
-    }
-    broadcastTiles(changed);
-    return;
-  }
 
-  if (message.type === 'RELEASE_TILE') {
-    const tile = tiles.get(String(message.tileId));
-    if (!tile || tile.heldBy !== seat || !finiteTransform(message)) return;
-    const x = message.position.x, z = message.position.z;
-    if (!validTablePoint(x, z)) return send(ws, { type: 'ACTION_REJECTED', action: 'RELEASE_TILE', message: '只能放在麻将桌台面上' });
-    const changed = [];
-    const handSeat = getHandSeat(x, z);
-    if (handSeat >= 0 && hands[handSeat].length + 1 > 25) {
-      return send(ws, { type: 'ACTION_REJECTED', action: 'RELEASE_TILE', message: '手牌区超出桌面范围' });
+    const plan = planTilePlacement(tiles, hands.map((hand) => hand.length), anchor, items);
+    if (plan.error) return send(ws, { type: 'ACTION_REJECTED', action: message.type, message: plan.error });
+    const inHand = plan.handSeat >= 0;
+    for (const [index, tile] of prepared.entries()) {
+      Object.assign(tile, plan.placements[index], {
+        heldBy: null,
+        area: inHand ? 'hand' : 'table',
+        handSeat: inHand ? plan.handSeat : null,
+        hiddenForSeat: inHand ? plan.handSeat : null,
+      });
+      delete tile.grabOrigin;
+      if (!inHand || grouped) tile.revision++;
     }
-    tile.heldBy = null;
-    tile.yaw = message.yaw;
-    tile.faceUp = !!message.faceUp;
-    delete tile.grabOrigin;
-    if (handSeat >= 0) {
-      const along = handAlong(handSeat, x, z);
-      const list = hands[handSeat];
-      const index = Math.max(0, Math.min(list.length, Math.round(along / HAND_GAP + (list.length - 1) / 2)));
-      tile.yaw = SEAT_YAW[handSeat];
-      tile.hiddenForSeat = handSeat;
-      tile.layer = 0; tile.depthBias = 0;
-      list.splice(index, 0, tile.id);
-      tile.area = 'hand';
-      tile.handSeat = handSeat;
-      tile.standing = true;
-      changed.push(tile);
-      layoutHand(handSeat, changed);
-    } else {
-      tile.area = 'table';
-      tile.handSeat = null;
-      tile.hiddenForSeat = null;
-      tile.standing = false;
-      if (!tile.faceUp) tile.yaw += Math.PI;
-      const placement = resolveTablePlacement(tile.id, x, z, tile.yaw);
-      tile.layer = placement.layer; tile.depthBias = placement.depthBias;
-      tile.position = { x, y: placement.y, z };
-      tile.revision++;
-      changed.push(tile);
+    const changed = [...prepared];
+    if (inHand) {
+      hands[plan.handSeat].splice(plan.handIndex, 0, ...prepared.map((tile) => tile.id));
+      layoutHand(plan.handSeat, changed);
     }
     broadcastTiles(changed);
     return;
@@ -744,7 +543,7 @@ function handleMessage(ws, message) {
       changed.push(tile);
     }
     for (const tile of changed) {
-      const placement = resolveTablePlacement(tile.id, tile.position.x, tile.position.z, tile.yaw);
+      const placement = resolveTablePlacement(tiles, tile.id, tile.position.x, tile.position.z, tile.yaw);
       tile.layer = placement.layer;
       tile.depthBias = placement.depthBias;
       tile.position.y = placement.y;

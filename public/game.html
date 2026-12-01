@@ -17,12 +17,25 @@
 @media(max-width:720px){.action-buttons{right:8px;bottom:62px;gap:6px}.action-btn{width:48px;height:48px;font-size:14px}.topbar{top:8px;left:8px;right:8px}.brand{font-size:17px}.top-actions button{padding:7px 8px;font-size:10px}.score-card{min-width:100px;padding:7px 8px;gap:6px}.score-card.left{left:6px}.score-card.right{right:6px}.score-card.bottom{bottom:6px}.score-card.top{top:6px}.help{bottom:8px;font-size:9px;max-width:94vw;white-space:normal}.status{top:52px;left:8px}}
 
 .round-status{position:fixed;z-index:10;top:108px;left:20px;padding:6px 10px;border:1px solid #d7ad6230;border-radius:7px;background:var(--panel);font-size:11px;color:#e5c98f;pointer-events:none}
-.style-panel{position:fixed;z-index:12;left:18px;bottom:92px;width:230px;padding:11px 13px;border:1px solid #d7ad6250;border-radius:10px;background:rgba(24,19,14,.86);backdrop-filter:blur(12px);box-shadow:0 8px 24px #0005;font-size:11px;color:#e8d7b5;transition:transform .22s ease}.style-panel.collapsed{transform:translateX(calc(-100% - 18px))}.style-panel-toggle{position:absolute;right:-30px;top:0;width:30px;height:34px;border:1px solid #d7ad6260;border-left:0;border-radius:0 8px 8px 0;background:rgba(24,19,14,.94);color:#f7dfaa;font-size:22px;line-height:1;cursor:pointer;box-shadow:4px 4px 12px #0005}.style-panel-toggle:hover{background:#8b633b;border-color:var(--gold)}
-.style-title{font-size:12px;font-weight:800;letter-spacing:.12em;color:#e8c783;margin-bottom:8px}
+.style-panel{position:fixed;z-index:12;left:18px;bottom:92px;font-size:12px;color:#e8d7b5}
+.style-panel-toggle{display:flex;align-items:center;gap:10px;min-height:34px;padding:7px 11px;border:1px solid #d7ad6265;border-radius:8px;background:rgba(24,19,14,.94);color:#f7dfaa;font:inherit;font-weight:700;cursor:pointer}
+.style-panel-toggle:hover,.style-panel-toggle[aria-expanded=true]{background:#49341f;border-color:var(--gold)}
+.style-panel-toggle span{color:#d7ad62}.style-panel-toggle[aria-expanded=true] span{transform:rotate(180deg)}
+.style-panel-content{position:absolute;left:0;bottom:calc(100% + 8px);width:min(260px,calc(100vw - 36px));max-height:min(65vh,calc(100dvh - 155px));overflow:auto;padding:13px;border:1px solid #d7ad6250;border-radius:10px;background:rgba(24,19,14,.94);backdrop-filter:blur(12px);box-shadow:0 8px 24px #0005}
+.style-title{margin:0 0 9px;font-size:12px;font-weight:800;letter-spacing:.08em;color:#e8c783}
+.appearance-controls{margin-top:13px;padding-top:12px;border-top:1px solid #d7ad6238}
+.style-panel label.drop-preview-setting{grid-template-columns:1fr auto;gap:12px;margin:0}
+.drop-preview-setting strong{display:block;color:#f4e5c8;font-size:13px}.drop-preview-setting small{display:block;margin-top:4px;color:#cbb99f;font-size:11px;line-height:1.45}
+.drop-preview-setting input{appearance:none;width:38px;height:23px;margin:0;border:1px solid #d7ad6265;border-radius:20px;background:#372e25;cursor:pointer}
+.drop-preview-setting input::before{content:"";display:block;width:15px;height:15px;margin:3px;border-radius:50%;background:#cbb99f;transition:transform .12s ease}
+.drop-preview-setting input:checked{background:#316953;border-color:#8ac5a6}.drop-preview-setting input:checked::before{transform:translateX(15px);background:#e4f8ea}
+.drop-preview-setting input:focus-visible,.style-panel-toggle:focus-visible{outline:2px solid #f7dfaa;outline-offset:3px}
+.drop-preview-notice{position:fixed;z-index:11;max-width:calc(100vw - 24px);transform:translate(-50%,-100%);padding:5px 8px;border:1px solid #e9ac6a;border-radius:6px;background:#221912;color:#ffe0ab;font-size:12px;pointer-events:none;white-space:nowrap}
+.drop-preview-notice.rejected{border-color:#ff8c82;color:#ffd0cb}
 .style-panel label{display:grid;grid-template-columns:66px 1fr 34px;align-items:center;gap:7px;margin:7px 0;color:#cdbb98}
 .style-panel select{grid-column:2/4;width:100%;border:1px solid #d7ad6250;border-radius:5px;padding:4px 6px;background:#282016;color:#f2dfb8;font-size:11px;outline:none}
 .style-panel input[type=range]{width:100%;accent-color:#d7ad62;min-width:0}
-.style-panel span{text-align:right;font-variant-numeric:tabular-nums;color:#e8c783}
+.appearance-controls label span{text-align:right;font-variant-numeric:tabular-nums;color:#e8c783}
 .ledger-toggle{position:fixed;z-index:15;right:20px;top:68px;bottom:auto;border:1px solid #d7ad6280;border-radius:9px;padding:8px 13px;background:rgba(24,19,14,.92);color:#f7dfaa;font-size:12px;font-weight:800;cursor:pointer;box-shadow:0 5px 18px #0007;letter-spacing:.08em}
 .ledger-toggle:hover{background:#8b633b;border-color:var(--gold)}
 .ledger-panel{position:fixed;z-index:14;right:20px;top:110px;bottom:auto;width:min(394px,calc(100vw - 40px));max-height:25vh;border:1px solid #d7ad6265;border-radius:12px;background:rgba(24,19,14,.94);backdrop-filter:blur(14px);box-shadow:0 12px 36px #0008;overflow:hidden}
@@ -35,7 +48,7 @@
 .dialog-card{width:min(390px,92vw);padding:25px 24px 20px;border:1px solid #d7ad6280;border-radius:16px;background:linear-gradient(145deg,#302419,#17120d);box-shadow:0 22px 70px #000b;text-align:center;color:#f4ead8}
 .dialog-mark{display:grid;place-items:center;width:42px;height:42px;margin:0 auto 12px;border:1px solid #d7ad6270;border-radius:50%;color:#e8c783;font-size:21px}.dialog-card h2{margin:0 0 10px;font-size:17px;color:#f2d59b}.dialog-card p{margin:0;color:#cdbb98;font-size:13px;line-height:1.8;white-space:pre-line}.dialog-actions{display:flex;justify-content:center;gap:12px;margin-top:22px}.dialog-actions button{min-width:112px;border-radius:8px;padding:9px 15px;font-size:12px;font-weight:800;cursor:pointer}.dialog-cancel{border:1px solid #9c8260;background:#ffffff0b;color:#d9c7a7}.dialog-confirm{border:1px solid #d7ad62;background:#b2823e;color:#1c140b}.dialog-actions button:disabled{opacity:.45;cursor:default}
 .score-edit-card .score-mode-switch{display:flex;gap:8px;margin:17px 0 14px}.score-mode-switch button{flex:1;border:1px solid #d7ad6250;border-radius:7px;padding:8px;background:#ffffff08;color:#cdbb98;font-size:12px;cursor:pointer}.score-mode-switch button.active{border-color:#d7ad62;background:#d7ad6228;color:#ffe7b4}.score-input-row{display:flex;align-items:center;gap:10px;text-align:left;color:#cdbb98;font-size:12px}.score-input-row input{width:120px;margin-left:auto;padding:9px 10px;border:1px solid #d7ad6250;border-radius:7px;background:#ffffff0b;color:#f4ead8;text-align:center;font:700 16px "Microsoft YaHei","PingFang SC",serif;outline:none}.score-edit-preview{min-height:22px;margin-top:12px!important;color:#e8c783!important;font-weight:700}.score-edit-card .dialog-actions button:disabled{opacity:.35;cursor:not-allowed}
-@media(max-width:720px){.hand-tools{right:8px;bottom:116px;gap:6px}.hand-tool-btn{padding:8px 10px;font-size:11px}.wait-hint-btn{width:34px;height:34px;padding:0}.wait-hint-panel{width:min(320px,calc(100vw - 16px));max-height:34vh}.wait-hint-content{grid-template-columns:repeat(6,minmax(0,1fr));max-height:calc(34vh - 32px);gap:7px 3px}.wait-hint-tile{width:31.25px;height:46.25px}.wait-hint-remaining{font-size:11.25px}.round-status{top:90px;left:8px}.style-panel{left:8px;bottom:104px;width:205px;padding:8px 10px}.style-panel label{grid-template-columns:58px 1fr 30px;gap:5px}.ledger-toggle{right:8px;top:52px;bottom:auto}.ledger-panel{right:8px;top:94px;bottom:auto;width:min(380px,calc(100vw - 16px));max-height:25vh}.ledger-scroll{max-height:calc(25vh - 34px)}.ledger-table th,.ledger-table td{padding:4px 2px;font-size:11.25px}.ledger-table{width:100%}.ledger-table th:first-child,.ledger-table td:first-child{width:58px}.ledger-table th:not(:first-child),.ledger-table td:not(:first-child){width:80px}.center-notice{font-size:14px;padding:12px 16px}.dialog-card{padding:20px 17px}.dialog-actions button{min-width:95px}.help{max-width:min(52vw,360px);left:8px;right:auto;bottom:8px;transform:none;text-align:left}}
+@media(max-width:720px){.hand-tools{right:8px;bottom:116px;gap:6px}.hand-tool-btn{padding:8px 10px;font-size:11px}.wait-hint-btn{width:34px;height:34px;padding:0}.wait-hint-panel{width:min(320px,calc(100vw - 16px));max-height:34vh}.wait-hint-content{grid-template-columns:repeat(6,minmax(0,1fr));max-height:calc(34vh - 32px);gap:7px 3px}.wait-hint-tile{width:31.25px;height:46.25px}.wait-hint-remaining{font-size:11.25px}.round-status{top:90px;left:8px}.style-panel{left:8px;bottom:104px}.style-panel-content{width:min(230px,calc(100vw - 16px))}.style-panel label{grid-template-columns:58px 1fr 30px;gap:5px}.ledger-toggle{right:8px;top:52px;bottom:auto}.ledger-panel{right:8px;top:94px;bottom:auto;width:min(380px,calc(100vw - 16px));max-height:25vh}.ledger-scroll{max-height:calc(25vh - 34px)}.ledger-table th,.ledger-table td{padding:4px 2px;font-size:11.25px}.ledger-table{width:100%}.ledger-table th:first-child,.ledger-table td:first-child{width:58px}.ledger-table th:not(:first-child),.ledger-table td:not(:first-child){width:80px}.center-notice{font-size:14px;padding:12px 16px}.dialog-card{padding:20px 17px}.dialog-actions button{min-width:95px}.help{max-width:min(52vw,360px);left:8px;right:auto;bottom:8px;transform:none;text-align:left}}
 
 </style>
 <script type="importmap">
@@ -61,14 +74,26 @@
   左键拾取/放下　<kbd>W</kbd> 翻面　<kbd>S</kbd> 复位　<kbd>右键</kbd> 撤销　<kbd>A</kbd>/<kbd>D</kbd> 旋转　中央方位标切换庄家 · 点击中央骰子槽掷骰子　左键拖动旋转视角　滚轮缩放
 </div>
 <div class="style-panel" id="stylePanel">
-  <button type="button" class="style-panel-toggle" id="stylePanelToggle" aria-label="收起视角风格" aria-expanded="true" title="收起视角风格">‹</button>
-  <div class="style-title">视角风格</div>
-  <label>背景明暗 <input id="backgroundBrightness" type="range" min="0.45" max="1.55" step="0.05" value="1"><span id="backgroundBrightnessValue">1.00</span></label>
-  <label>牌桌颜色 <select id="tableColor"><option value="#176B45">经典绿</option><option value="#17617E">海军蓝</option><option value="#742D3C">酒红色</option><option value="#374B40">墨灰色</option><option value="#89633F">沙棕色</option></select></label>
-  <label>牌桌明暗 <input id="tableBrightness" type="range" min="0.55" max="1.45" step="0.05" value="1"><span id="tableBrightnessValue">1.00</span></label>
-  <label>牌背颜色 <select id="backColor"><option value="#1b6845">经典绿</option><option value="#244f91">宝石蓝</option><option value="#8a3038">绛红色</option><option value="#333b45">曜石灰</option><option value="#b08a43">鎏金色</option></select></label>
-  <label>牌面明暗 <input id="faceBrightness" type="range" min="0.45" max="1.55" step="0.05" value="1"><span id="faceBrightnessValue">1.00</span></label>
+  <button type="button" class="style-panel-toggle" id="stylePanelToggle" aria-controls="stylePanelContent" aria-expanded="false">我的设置 <span aria-hidden="true">▴</span></button>
+  <div class="style-panel-content" id="stylePanelContent" hidden>
+    <section aria-labelledby="assistSettingsTitle">
+      <h2 class="style-title" id="assistSettingsTitle">操作辅助</h2>
+      <label class="drop-preview-setting">
+        <span><strong id="dropPreviewLabel">落牌预览</strong><small id="dropPreviewDescription">持牌时显示预计落点、朝向和叠放高度</small></span>
+        <input type="checkbox" role="switch" id="dropPreviewToggle" aria-labelledby="dropPreviewLabel" aria-describedby="dropPreviewDescription" checked>
+      </label>
+    </section>
+    <section class="appearance-controls" aria-labelledby="appearanceSettingsTitle">
+      <h2 class="style-title" id="appearanceSettingsTitle">画面外观</h2>
+      <label>背景明暗 <input id="backgroundBrightness" type="range" min="0.45" max="1.55" step="0.05" value="1"><span id="backgroundBrightnessValue">1.00</span></label>
+      <label>牌桌颜色 <select id="tableColor"><option value="#176B45">经典绿</option><option value="#17617E">海军蓝</option><option value="#742D3C">酒红色</option><option value="#374B40">墨灰色</option><option value="#89633F">沙棕色</option></select></label>
+      <label>牌桌明暗 <input id="tableBrightness" type="range" min="0.55" max="1.45" step="0.05" value="1"><span id="tableBrightnessValue">1.00</span></label>
+      <label>牌背颜色 <select id="backColor"><option value="#1b6845">经典绿</option><option value="#244f91">宝石蓝</option><option value="#8a3038">绛红色</option><option value="#333b45">曜石灰</option><option value="#b08a43">鎏金色</option></select></label>
+      <label>牌面明暗 <input id="faceBrightness" type="range" min="0.45" max="1.55" step="0.05" value="1"><span id="faceBrightnessValue">1.00</span></label>
+    </section>
+  </div>
 </div>
+<div class="drop-preview-notice" id="dropPreviewNotice" role="status" hidden></div>
 <button class="ledger-toggle" id="ledgerToggle" aria-expanded="false">流水</button>
 <section class="ledger-panel" id="ledgerPanel" hidden>
   <div class="ledger-heading"><strong>对局流水</strong><span>本局分数 / 累计总分</span></div>
@@ -112,6 +137,6 @@
 </div>
 <div class="toast" id="toast"></div>
 <div class="loader" id="loader">正在构建 3D 麻将桌…</div>
-<script type="module" src="/src/free-main.js?v=0.0.17"></script>
+<script type="module" src="/src/free-main.js?v=0.0.18"></script>
 </body>
 </html>

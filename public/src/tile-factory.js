@@ -55,10 +55,18 @@ export async function createTileFactory(renderer) {
   const sideMaterial = new THREE.MeshStandardMaterial({ map: sideTexture, roughness: .38, metalness: .03 });
   const backMaterial = new THREE.MeshStandardMaterial({ map: backTexture, color: '#1b6845', roughness: .42, metalness: .04 });
   const questionMaterial = new THREE.MeshStandardMaterial({ map: questionTexture, roughness: .36, metalness: .02, emissive: '#000000' });
+  const previewMaterialOptions = {
+    transparent: true, opacity: .52, depthWrite: false,
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+  };
+  const previewSideMaterial = sideMaterial.clone();
+  const previewBackMaterial = backMaterial.clone();
+  previewSideMaterial.setValues(previewMaterialOptions);
+  previewBackMaterial.setValues(previewMaterialOptions);
   const meshes = new Set();
   let faceBrightness = 1;
 
-  function create(tile) {
+  function create(tile, { preview = false } = {}) {
     const index = atlasIndex(tile.type, tile.value);
     const col = index % COLS, row = Math.floor(index / COLS);
     const faceTexture = atlas.clone();
@@ -67,9 +75,12 @@ export async function createTileFactory(renderer) {
     faceTexture.needsUpdate = true;
     const faceMaterial = new THREE.MeshStandardMaterial({ map: faceTexture, color: new THREE.Color().setScalar(faceBrightness), roughness: .34, metalness: .02, emissive: '#000000' });
     const hiddenFaceMaterial = tile.concealed ? questionMaterial.clone() : null;
-    const mesh = new THREE.Mesh(geometry, [sideMaterial, sideMaterial, sideMaterial, sideMaterial, hiddenFaceMaterial || faceMaterial, backMaterial]);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
+    const side = preview ? previewSideMaterial : sideMaterial;
+    const back = preview ? previewBackMaterial : backMaterial;
+    if (preview) (hiddenFaceMaterial || faceMaterial).setValues(previewMaterialOptions);
+    const mesh = new THREE.Mesh(geometry, [side, side, side, side, hiddenFaceMaterial || faceMaterial, back]);
+    mesh.castShadow = !preview;
+    mesh.receiveShadow = !preview;
     mesh.userData.tileId = tile.id;
     mesh.userData.faceTexture = faceTexture;
     mesh.userData.faceMaterial = faceMaterial;
@@ -109,7 +120,10 @@ export async function createTileFactory(renderer) {
     mesh.userData.hiddenFaceMaterial?.dispose();
   }
 
-  function setBackColor(color) { backMaterial.color.set(color); }
+  function setBackColor(color) {
+    backMaterial.color.set(color);
+    previewBackMaterial.color.copy(backMaterial.color);
+  }
   function setFaceBrightness(value) {
     faceBrightness = Math.max(.35, Math.min(1.6, Number(value) || 1));
     for (const mesh of meshes) {
@@ -120,6 +134,7 @@ export async function createTileFactory(renderer) {
 
   function dispose() {
     geometry.dispose(); sideMaterial.dispose(); backMaterial.dispose(); questionMaterial.dispose();
+    previewSideMaterial.dispose(); previewBackMaterial.dispose();
     sideTexture.dispose(); backTexture.dispose(); questionTexture.dispose(); atlas.dispose();
   }
 

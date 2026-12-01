@@ -77,6 +77,7 @@ let tiles = new Map(), tileMeshes = new Map(), players = [null, null, null, null
 let roundNumber = 1, roundHistory = [], ledgerVisible = false, activeNextRoundProposal = null;
 let waitHintVisible = false, waitHintHandSignature = null, handStatusSignature = null;
 let discardHintMarkers = new Map(), discardHintGeometry = null, discardHintMaterial = null;
+let discardHintRecommendedLabels = new Map(), discardHintLabelGeometry = null, discardHintLabelMaterial = null;
 let waitHintAutoOpen = false, waitHintAutoOpenTileId = null;
 let waitRemainingCounts = Array(34).fill(0);
 let huFlashActive = false, huFlashHandCount = null;
@@ -669,6 +670,31 @@ function renderWaitHintPanel(force = false, handOverride = null, resultOverride 
   appendWaitItems(waitHintContent, result.waits, 'wait-hint');
 }
 
+function createDiscardHintLabelResources() {
+  if (discardHintLabelGeometry) return;
+  const canvas = document.createElement('canvas');
+  canvas.width = 256; canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = 'bold 196px "Microsoft YaHei", "Noto Sans CJK SC", sans-serif';
+  ctx.fillStyle = '#f0a52f';
+  ctx.save();
+  ctx.translate(0, 128);
+  ctx.scale(1, 1.15);
+  ctx.fillText('荐', 128, 0);
+  ctx.restore();
+  //ctx.fillText('荐', 128, 128);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  discardHintLabelGeometry = new THREE.PlaneGeometry(.24, .24);
+  discardHintLabelMaterial = new THREE.MeshBasicMaterial({
+    map: texture, transparent: true, side: THREE.DoubleSide, depthWrite: false,
+    toneMapped: false,
+  });
+}
+
+
 function updateDiscardHintMarkers(hand) {
   const candidates = new Map();
   const remainingCounts = getWaitRemainingCounts();
@@ -676,7 +702,15 @@ function updateDiscardHintMarkers(hand) {
     for (const tile of hand) {
       const afterDiscard = hand.filter((item) => item.id !== tile.id);
       const result = getMahjongWaits(afterDiscard, remainingCounts);
-      if (result.status === 'TENPAI') candidates.set(tile.id, tile);
+      if (result.status === 'TENPAI') candidates.set(tile.id, { tile, totalRemaining: result.totalRemaining });
+    }
+  }
+
+  const recommendedIds = new Set();
+  if (candidates.size) {
+    const maxRemaining = Math.max(...[...candidates.values()].map((candidate) => candidate.totalRemaining));
+    for (const [id, candidate] of candidates) {
+      if (candidate.totalRemaining === maxRemaining) recommendedIds.add(id);
     }
   }
 
@@ -684,6 +718,11 @@ function updateDiscardHintMarkers(hand) {
     if (candidates.has(id)) continue;
     scene.remove(marker);
     discardHintMarkers.delete(id);
+  }
+  for (const [id, label] of discardHintRecommendedLabels) {
+    if (recommendedIds.has(id)) continue;
+    scene.remove(label);
+    discardHintRecommendedLabels.delete(id);
   }
 
   if (!candidates.size) return;
@@ -694,8 +733,10 @@ function updateDiscardHintMarkers(hand) {
       metalness: .28, roughness: .34,
     });
   }
+  if (recommendedIds.size) createDiscardHintLabelResources();
 
-  for (const [id, tile] of candidates) {
+  for (const [id, candidate] of candidates) {
+    const tile = candidate.tile;
     let marker = discardHintMarkers.get(id);
     if (!marker) {
       marker = new THREE.Mesh(discardHintGeometry, discardHintMaterial);
@@ -710,6 +751,19 @@ function updateDiscardHintMarkers(hand) {
     const mesh = tileMeshes.get(id);
     const position = mesh?.position || tile.position;
     marker.position.set(position.x, position.y + TILE_H / 2 + .16, position.z);
+
+    if (recommendedIds.has(id)) {
+      let label = discardHintRecommendedLabels.get(id);
+      if (!label) {
+        label = new THREE.Mesh(discardHintLabelGeometry, discardHintLabelMaterial);
+        label.rotation.y = SEAT_YAW[mySeat];
+        label.userData.tileId = id;
+        label.renderOrder = 7;
+        scene.add(label);
+        discardHintRecommendedLabels.set(id, label);
+      }
+      label.position.set(position.x, position.y + TILE_H / 2 + .45, position.z);
+    }
   }
 }
 
@@ -1103,6 +1157,17 @@ function updateTilePose(tile, immediate = false) {
   }
 }
 
+function applyTileMotion(motion) {
+  const tile = tiles.get(String(motion.tileId));
+  if (!tile || !motion.position) return;
+  tile.position = motion.position;
+  tile.yaw = motion.yaw;
+  tile.faceUp = motion.faceUp;
+  tile.standing = motion.standing;
+  tile.revision = motion.revision;
+  updateTilePose(tile);
+}
+
 function isHighlightableTile(tile) {
   if (!tile || tile.concealed || tile.type === 'unknown' || !tile.faceUp || tile.heldBy !== null && tile.heldBy !== undefined) return false;
   if (tile.area === 'table' && !tile.standing) return true;
@@ -1132,6 +1197,8 @@ function clearTileMeshes() {
   waitHintAutoOpen = false; waitHintAutoOpenTileId = null;
   for (const marker of discardHintMarkers.values()) scene.remove(marker);
   discardHintMarkers.clear();
+  for (const label of discardHintRecommendedLabels.values()) scene.remove(label);
+  discardHintRecommendedLabels.clear();
   syncWaitHintPanel(true);
   hoveredTileId = null;
   cursorDot.visible = false;
@@ -1224,6 +1291,8 @@ function connect() {
       updateMatchingHighlights();
       updateHandZoneGuides();
       updateHandStatus();
+    } else if (message.type === 'TILE_MOTION') {
+      for (const motion of message.tiles || []) applyTileMotion(motion);
     } else if (message.type === 'HAND_SORTED') {
       showToast(message.count ? '手牌已按牌型整理' : '当前没有可整理的手牌', 1000);
     } else if (message.type === 'HAND_REVEALED') {
@@ -1322,7 +1391,6 @@ function tileAtPointer() {
 
 function updateCursorAndHover() {
   if (!pointerInside) { cursorDot.visible = false; setHover(null); return; }
-  const hit = tileAtPointer();
   if (heldIds.length) {
     const point = tablePoint();
     if (point && isOnTable(point)) {
@@ -1337,6 +1405,7 @@ function updateCursorAndHover() {
     setHover(null);
     return;
   }
+  const hit = tileAtPointer();
   if (hit) {
     cursorDot.visible = true; cursorDot.position.copy(hit.point).add(new THREE.Vector3(0, .035, 0));
     cursorMaterial.color.set('#39d98a');
@@ -1425,7 +1494,7 @@ function updateHeldAtPointer(forceSend = false) {
     tileId: tile.id, position: { x: tile.position.x, z: tile.position.z }, yaw: tile.yaw, faceUp: tile.faceUp,
   }));
   const now = performance.now();
-  if (forceSend || now - lastMoveSent >= 48) {
+  if (forceSend || now - lastMoveSent >= 33) {
     lastMoveSent = now;
     if (updates.length === 1) send({ type: 'MOVE_TILE', ...updates[0] });
     else send({ type: 'MOVE_TILES', tiles: updates });
@@ -1572,7 +1641,13 @@ function animate() {
   }
   for (const [id, marker] of discardHintMarkers) {
     const mesh = tileMeshes.get(id);
-    if (mesh) marker.position.set(mesh.position.x, mesh.position.y + TILE_H / 2 + .16, mesh.position.z);
+    if (!mesh) continue;
+    const markerY = mesh.position.y + TILE_H / 2 + .16;
+    marker.position.set(mesh.position.x, markerY, mesh.position.z);
+    const label = discardHintRecommendedLabels.get(id);
+    if (label) {
+      label.position.set(mesh.position.x, markerY + .29, mesh.position.z);
+    }
   }
   controls.update();
   const now = performance.now();

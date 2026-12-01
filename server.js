@@ -221,6 +221,20 @@ function broadcastTiles(updated) {
   }
 }
 
+function broadcastTileMotion(updated, sender) {
+  if (!updated.length) return;
+  for (const ws of clients) {
+    if (ws === sender || ws.readyState !== WebSocket.OPEN || !Number.isInteger(ws.seat)) continue;
+    send(ws, {
+      type: 'TILE_MOTION',
+      tiles: updated.map((tile) => ({
+        tileId: tile.id, position: tile.position, yaw: tile.yaw,
+        faceUp: tile.faceUp, standing: tile.standing, revision: tile.revision,
+      })),
+    });
+  }
+}
+
 function sanitizeName(value) {
   return String(value ?? '玩家').replace(/[\u0000-\u001f\u007f<>]/g, '').trim().slice(0, 12) || '玩家';
 }
@@ -587,7 +601,7 @@ function handleMessage(ws, message) {
       tile.standing = true;
       tile.revision++;
     }
-    broadcastTiles(changed.map(({ tile }) => tile));
+    broadcastTileMotion(changed.map(({ tile }) => tile), ws);
     return;
   }
 
@@ -599,7 +613,7 @@ function handleMessage(ws, message) {
     tile.faceUp = !!message.faceUp;
     tile.standing = true;
     tile.revision++;
-    broadcastTiles([tile]);
+    broadcastTileMotion([tile], ws);
     return;
   }
 

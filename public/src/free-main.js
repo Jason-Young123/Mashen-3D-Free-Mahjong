@@ -1,15 +1,17 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { createTileFactory, tileQuaternion } from './tile-factory.js?v=0.0.4';
+import { createTileFactory, tileQuaternion } from './tile-factory.js?v=0.0.5';
 import { getMahjongWaits, isWinningHand } from './mahjong-wait.js?v=0.0.14';
+import {
+  TILE_W, TILE_H, TILE_D, TABLE_TOP, TABLE_LIMIT, HAND_DIST, HAND_GAP, SEAT_YAW,
+  handPosition, handZoneHalfWidth, planTilePlacement, validTablePoint,
+} from './tile-placement.js?v=0.0.1';
 
 const SEAT_NAMES = ['东', '南', '西', '北'];
-const SEAT_YAW = [Math.PI / 2, 0, -Math.PI / 2, Math.PI];
 const DEFAULT_CAMERA_POSITIONS = [[23, 17, 0], [0, 17, 23], [-23, 17, 0], [0, 17, -23]];
 const DEFAULT_TABLE_COLOR = '#176B45';
-const TABLE_TOP = .45, TABLE_LIMIT = 10.55, TILE_W = .8, TILE_H = 1.1, TILE_D = .5;
-const HAND_DIST = 9.2, HAND_GAP = TILE_W + .04;
+const DROP_PREVIEW_PREFERENCE = 'mahjongDropPreview';
 const DICE_FACE_VALUES = [6, 1, 2, 5, 3, 4];
 const DICE_FACE_NORMALS = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, -1)];
 const DICE_UP = new THREE.Vector3(0, 1, 0);
@@ -43,7 +45,9 @@ const waitHintPanel = document.querySelector('#waitHintPanel');
 const waitHintContent = document.querySelector('#waitHintContent');
 const waitHintTotal = document.querySelector('#waitHintTotal');
 const huButton = document.querySelector('.action-btn.hu[data-action="hu"]');
-const stylePanel = document.querySelector('#stylePanel');
+const stylePanelContent = document.querySelector('#stylePanelContent');
+const dropPreviewToggle = document.querySelector('#dropPreviewToggle');
+const dropPreviewNotice = document.querySelector('#dropPreviewNotice');
 const stylePanelToggle = document.querySelector('#stylePanelToggle');
 const ledgerScroll = document.querySelector('#ledgerScroll');
 const scoreboardRoot = document.querySelector('#scoreboards');
@@ -73,6 +77,7 @@ const actionEffects = [null, null, null, null], actionTimers = [null, null, null
 const scoreEffects = [null, null, null, null], scoreTimers = [null, null, null, null];
 let ws, connected = false, heldIds = [], pendingGrabIds = new Set();
 let hoveredTileId = null, lastMoveSent = 0;
+let dropPreview = null, dropPreviewDirty = false;
 let tiles = new Map(), tileMeshes = new Map(), players = [null, null, null, null], scores = [0, 0, 0, 0];
 let roundNumber = 1, roundHistory = [], ledgerVisible = false, activeNextRoundProposal = null;
 let waitHintVisible = false, waitHintHandSignature = null, handStatusSignature = null;
@@ -321,10 +326,6 @@ function updateDiceAnimation(delta, now) {
   }
 }
 
-function handZoneHalfWidth(count) {
-  return Math.max(3 * TILE_W, (count + 2) * HAND_GAP) / 2;
-}
-
 function handGuideSegments(seat, halfWidth) {
   const y = TABLE_TOP + .025, guideDepth = 1.8, inner = HAND_DIST - guideDepth / 2, outer = HAND_DIST + guideDepth / 2;
   if (seat === 0) return [
@@ -455,6 +456,7 @@ function initScene() {
   controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: null };
   controls.screenSpacePanning = false;
   controls.update(); controls.saveState();
+  controls.addEventListener('change', () => { dropPreviewDirty = true; });
 
   scene.add(new THREE.AmbientLight('#fff0d6', .7));
   scene.add(new THREE.HemisphereLight('#fff4dd', '#594632', .8));
@@ -1188,6 +1190,7 @@ function updateMatchingHighlights() {
 }
 
 function clearTileMeshes() {
+  clearDropPreview();
   waitRemainingCounts = Array(34).fill(0);
   for (const mesh of tileMeshes.values()) {
     tileGroup.remove(mesh); tileFactory.disposeMesh(mesh);
@@ -1288,6 +1291,7 @@ function connect() {
     } else if (message.type === 'TILES_UPDATE') {
       if (Array.isArray(message.waitRemainingCounts) && message.waitRemainingCounts.length === 34) waitRemainingCounts = message.waitRemainingCounts;
       for (const tile of message.tiles) applyTileUpdate(tile);
+      dropPreviewDirty = true;
       updateMatchingHighlights();
       updateHandZoneGuides();
       updateHandStatus();
@@ -1327,6 +1331,7 @@ function connect() {
       if (message.reason === 'rejected') showCenterNotice(`${SEAT_NAMES[message.seat]}位${message.name}拒绝了下一局申请`);
       else if (message.reason === 'player_left' || message.reason === 'player_disconnected') showCenterNotice('玩家离线，下一局申请已取消');
     } else if (message.type === 'NEXT_ROUND_DONE') {
+      clearDropPreview();
       closeScoreEditor(); activeNextRoundProposal = null; closeDialog();
       roundNumber = message.roundNumber || roundNumber + 1; roundHistory = message.roundHistory || roundHistory; scores = message.scores || [0, 0, 0, 0];
       updateRoundDisplay(); renderLedger();
@@ -1351,6 +1356,7 @@ function connect() {
       updateHandStatus();
       showToast('已撤销全部拾取', 700);
     } else if (message.type === 'ACTION_REJECTED') {
+      dropPreviewDirty = true;
       if (message.tileId) pendingGrabIds.delete(message.tileId);
       updateMatchingHighlights();
       showToast(message.message || '操作未成功');
@@ -1360,13 +1366,15 @@ function connect() {
     }
   });
   ws.addEventListener('close', () => {
-    connected = false; setStatus('连接断开 · 请刷新页面', false);
+    connected = false; clearDropPreview(); updateCursorAndHover();
+    setStatus('连接断开 · 请刷新页面', false);
   });
   ws.addEventListener('error', () => setStatus('网络连接错误', false));
 }
 
 function updatePointer(event) {
   const rect = renderer.domElement.getBoundingClientRect();
+  dropPreviewDirty = true;
   pointerNdc.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
   pointerInside = event.target === renderer.domElement && event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom;
   raycaster.setFromCamera(pointerNdc, camera);
@@ -1378,7 +1386,7 @@ function tablePoint() {
 }
 
 function isOnTable(point) {
-  return !!point && Math.abs(point.x) <= TABLE_LIMIT && Math.abs(point.z) <= TABLE_LIMIT;
+  return !!point && validTablePoint(point.x, point.z);
 }
 
 function tileAtPointer() {
@@ -1392,6 +1400,11 @@ function tileAtPointer() {
 function updateCursorAndHover() {
   if (!pointerInside) { cursorDot.visible = false; setHover(null); return; }
   if (heldIds.length) {
+    if (connected && dropPreviewToggle.checked) {
+      cursorDot.visible = false;
+      setHover(null);
+      return;
+    }
     const point = tablePoint();
     if (point && isOnTable(point)) {
       cursorDot.visible = true; cursorDot.position.set(point.x, TABLE_TOP + .035, point.z);
@@ -1458,29 +1471,31 @@ function seatAlongVector(seat) {
 function heldGroupPositions(point, count) {
   const direction = seatAlongVector(mySeat);
   const maxOffset = (count - 1) * HAND_GAP / 2;
-  const radius = Math.hypot(.8 / 2, 1.1 / 2);
+  const radius = Math.hypot(TILE_W / 2, TILE_H / 2);
   const limitX = Math.max(0, TABLE_LIMIT - radius - Math.abs(direction.x) * maxOffset);
   const limitZ = Math.max(0, TABLE_LIMIT - radius - Math.abs(direction.z) * maxOffset);
   const anchor = count > 1 ? {
     x: THREE.MathUtils.clamp(point.x, -limitX, limitX),
     z: THREE.MathUtils.clamp(point.z, -limitZ, limitZ),
   } : { x: point.x, z: point.z };
-  return Array.from({ length: count }, (_, index) => {
+  const positions = Array.from({ length: count }, (_, index) => {
     const offset = (index - (count - 1) / 2) * HAND_GAP;
     return { x: anchor.x + direction.x * offset, z: anchor.z + direction.z * offset };
-  }).map((position) => ({ anchor, position }));
+  });
+  return { anchor, positions };
 }
 
 function updateHeldAtPointer(forceSend = false) {
+  dropPreviewDirty = true;
   const held = getHeldTiles();
   if (!held.length) return;
   let moved = false;
   if (pointerInside) {
     const point = tablePoint();
     if (point && isOnTable(point)) {
-      const placements = heldGroupPositions(point, held.length);
+      const { positions } = heldGroupPositions(point, held.length);
       for (let i = 0; i < held.length; i++) {
-        const tile = held[i], position = placements[i].position;
+        const tile = held[i], position = positions[i];
         tile.position = { x: position.x, y: TABLE_TOP + TILE_H / 2, z: position.z };
         tile.standing = true;
         const mesh = tileMeshes.get(tile.id);
@@ -1501,28 +1516,137 @@ function updateHeldAtPointer(forceSend = false) {
   }
 }
 
+function makeDropPreview() {
+  const group = new THREE.Group();
+  group.name = 'Drop placement preview';
+  group.renderOrder = 10;
+  const box = new THREE.BoxGeometry(TILE_W, TILE_H, TILE_D);
+  const outline = new THREE.EdgesGeometry(box);
+  box.dispose();
+  const outlineMaterial = new THREE.LineBasicMaterial({ color: '#ff7469', depthTest: false, depthWrite: false });
+  const gap = new THREE.Mesh(
+    new THREE.PlaneGeometry(.045, 1.05),
+    new THREE.MeshBasicMaterial({ color: '#a9f0db', depthWrite: false, side: THREE.DoubleSide }),
+  );
+  gap.geometry.rotateX(-Math.PI / 2);
+  gap.visible = false;
+  group.add(gap);
+  scene.add(group);
+  return { group, outline, outlineMaterial, gap, tiles: new Map() };
+}
+
+function removeDropPreviewTile(id, previewTile) {
+  dropPreview.group.remove(previewTile.group);
+  tileFactory.disposeMesh(previewTile.mesh);
+  dropPreview.tiles.delete(id);
+}
+
+function clearDropPreview() {
+  dropPreviewNotice.hidden = true;
+  if (!dropPreview) return;
+  for (const [id, previewTile] of dropPreview.tiles) removeDropPreviewTile(id, previewTile);
+  dropPreview.gap.visible = false;
+}
+
+function showDropPreviewNotice(message, rejected) {
+  dropPreviewNotice.hidden = !message;
+  if (!message) return;
+  if (dropPreviewNotice.textContent !== message) dropPreviewNotice.textContent = message;
+  dropPreviewNotice.classList.toggle('rejected', rejected);
+  const x = (pointerNdc.x + 1) * innerWidth / 2;
+  const y = (1 - pointerNdc.y) * innerHeight / 2;
+  dropPreviewNotice.style.left = `${THREE.MathUtils.clamp(x, 94, innerWidth - 94)}px`;
+  dropPreviewNotice.style.top = `${Math.max(58, y - 16)}px`;
+}
+
+function renderDropPreview() {
+  const held = getHeldTiles();
+  if (!dropPreviewToggle.checked || !connected || !pointerInside || !held.length) {
+    clearDropPreview();
+    return;
+  }
+
+  cursorDot.visible = false;
+  const point = tablePoint();
+  if (!point) {
+    clearDropPreview();
+    showDropPreviewNotice('只能放在麻将桌台面上', true);
+    return;
+  }
+
+  const onTable = isOnTable(point);
+  const previewPoint = onTable ? point : {
+    x: THREE.MathUtils.clamp(point.x, -TABLE_LIMIT, TABLE_LIMIT),
+    z: THREE.MathUtils.clamp(point.z, -TABLE_LIMIT, TABLE_LIMIT),
+  };
+  const { anchor, items } = releaseTargets(previewPoint, held);
+  const plan = onTable
+    ? planTilePlacement(tiles, handGuideCounts, anchor, items)
+    : { error: '只能放在麻将桌台面上' };
+  const rejected = !!plan.error;
+
+  if (!dropPreview) dropPreview = makeDropPreview();
+  for (const [id, previewTile] of dropPreview.tiles) {
+    if (!heldIds.includes(id)) removeDropPreviewTile(id, previewTile);
+  }
+  for (const [index, tile] of held.entries()) {
+    let previewTile = dropPreview.tiles.get(tile.id);
+    if (!previewTile) {
+      const group = new THREE.Group();
+      const mesh = tileFactory.create(tile, { preview: true });
+      const outline = new THREE.LineSegments(dropPreview.outline, dropPreview.outlineMaterial);
+      group.add(mesh, outline);
+      dropPreview.group.add(group);
+      previewTile = { group, mesh, outline };
+      dropPreview.tiles.set(tile.id, previewTile);
+    }
+    const item = items[index];
+    const pose = plan.placements?.[index] || {
+      position: { ...item.position, y: TABLE_TOP + TILE_D / 2 },
+      standing: false, yaw: item.yaw, faceUp: item.faceUp,
+    };
+    previewTile.mesh.visible = !rejected;
+    previewTile.outline.visible = rejected;
+    previewTile.group.position.set(pose.position.x, pose.position.y, pose.position.z);
+    previewTile.group.quaternion.copy(tileQuaternion(pose));
+  }
+
+  const { gap } = dropPreview;
+  gap.visible = plan.handSeat >= 0 && handGuideCounts[plan.handSeat] > 0;
+  if (gap.visible) {
+    const position = handPosition(plan.handSeat, plan.handIndex - .5, handGuideCounts[plan.handSeat]);
+    gap.position.set(position.x, TABLE_TOP + .025, position.z);
+    gap.rotation.y = SEAT_YAW[plan.handSeat];
+  }
+  showDropPreviewNotice(plan.error || plan.warning, rejected);
+}
+
+function releaseTargets(point, held) {
+  const { anchor, positions } = heldGroupPositions(point, held.length);
+  const items = held.map((tile, index) => ({
+    tileId: tile.id, position: positions[index], yaw: tile.yaw, faceUp: tile.faceUp,
+  }));
+  return { anchor, items };
+}
+
 function releaseAtPointer() {
   const held = getHeldTiles();
   if (!held.length) return;
   const point = tablePoint();
   if (!isOnTable(point)) { showToast('只能放在麻将桌台面上'); return; }
+
+  const { anchor, items } = releaseTargets(point, held);
   if (held.length === 1) {
-    const tile = held[0];
-    send({ type: 'RELEASE_TILE', tileId: tile.id, position: { x: point.x, z: point.z }, yaw: tile.yaw, faceUp: tile.faceUp });
+    send({ type: 'RELEASE_TILE', ...items[0] });
     return;
   }
-  const placements = heldGroupPositions(point, held.length);
-  const anchor = placements[0].anchor;
-  const group = held.map((tile, index) => ({
-    tileId: tile.id, position: placements[index].position, yaw: tile.yaw, faceUp: tile.faceUp,
-  }));
-  for (let i = 0; i < held.length; i++) {
-    const tile = held[i], position = placements[i].position;
+  for (const [index, tile] of held.entries()) {
+    const position = items[index].position;
     tile.position = { x: position.x, y: TABLE_TOP + TILE_H / 2, z: position.z };
     const mesh = tileMeshes.get(tile.id);
     if (mesh) { mesh.position.set(position.x, tile.position.y, position.z); mesh.quaternion.copy(tileQuaternion(tile)); }
   }
-  send({ type: 'RELEASE_TILES', anchor, tiles: group });
+  send({ type: 'RELEASE_TILES', anchor, tiles: items });
 }
 
 function rotateHeld(direction) {
@@ -1583,7 +1707,7 @@ function onPointerMove(event) {
 function onKeyDown(event) {
   if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
   const target = event.target;
-  if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+  if (target && target !== dropPreviewToggle && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
   const key = event.key.toLowerCase();
   if (key === 'w') {
     event.preventDefault(); flipHeld();
@@ -1622,7 +1746,13 @@ function bindInteraction() {
       renderScoreboards();
     }
   });
-  canvas.addEventListener('pointerleave', () => { pointerInside = false; cursorDot.visible = false; setHover(null); });
+  canvas.addEventListener('pointerenter', updatePointer);
+  canvas.addEventListener('pointerleave', () => {
+    pointerInside = false;
+    cursorDot.visible = false;
+    setHover(null);
+    clearDropPreview();
+  });
   window.addEventListener('contextmenu', (event) => event.preventDefault());
   window.addEventListener('keydown', onKeyDown);
 }
@@ -1652,12 +1782,17 @@ function animate() {
   controls.update();
   const now = performance.now();
   updateDiceAnimation(delta, now);
+  if (dropPreviewDirty) {
+    dropPreviewDirty = false;
+    renderDropPreview();
+  }
   renderer.render(scene, camera);
 }
 
 function resize() {
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
+  dropPreviewDirty = true;
 }
 
 function resetMainView() {
@@ -1683,10 +1818,24 @@ function bindButtons() {
   });
   waitHintButton.addEventListener('click', () => { if (!waitHintAutoOpen) setWaitHintVisible(!waitHintVisible); });
   stylePanelToggle.addEventListener('click', () => {
-    const collapsed = stylePanel.classList.toggle('collapsed');
-    stylePanelToggle.textContent = collapsed ? '›' : '‹';
-    stylePanelToggle.setAttribute('aria-expanded', String(!collapsed));
-    stylePanelToggle.title = collapsed ? '展开视角风格' : '收起视角风格';
+    const open = stylePanelContent.hidden;
+    stylePanelContent.hidden = !open;
+    stylePanelToggle.setAttribute('aria-expanded', String(open));
+  });
+  try {
+    dropPreviewToggle.checked = localStorage.getItem(DROP_PREVIEW_PREFERENCE) !== 'off';
+  } catch {
+    // The current page can still use the switch when browser storage is unavailable.
+  }
+  dropPreviewToggle.addEventListener('change', () => {
+    try {
+      localStorage.setItem(DROP_PREVIEW_PREFERENCE, dropPreviewToggle.checked ? 'on' : 'off');
+    } catch {
+      // Keep the selection active for this page when it cannot be saved.
+    }
+    if (!dropPreviewToggle.checked) clearDropPreview();
+    dropPreviewDirty = true;
+    updateCursorAndHover();
   });
   scoreEditInput.addEventListener('input', updateScoreEditPreview);
   document.querySelectorAll('[data-score-mode]').forEach((button) => button.addEventListener('click', () => setScoreEditMode(button.dataset.scoreMode)));
@@ -1723,6 +1872,13 @@ async function main() {
   connect();
   window.addEventListener('resize', resize);
   window.addEventListener('beforeunload', () => {
+    clearDropPreview();
+    if (dropPreview) {
+      dropPreview.outline.dispose();
+      dropPreview.outlineMaterial.dispose();
+      dropPreview.gap.geometry.dispose();
+      dropPreview.gap.material.dispose();
+    }
     for (const mesh of tileMeshes.values()) tileFactory.disposeMesh(mesh);
     tileFactory.dispose(); renderer.dispose();
   });

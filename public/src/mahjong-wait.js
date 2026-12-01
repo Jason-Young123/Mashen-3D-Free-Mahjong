@@ -21,6 +21,17 @@ function indexToTile(index, remaining) {
   return { type: 'feng', value: HONORS[index - 27], atlasIndex: index, remaining };
 }
 
+function makeCounts(handTiles) {
+  const counts = new Uint8Array(TILE_TYPES);
+  for (const tile of handTiles) {
+    const index = tileToIndex(tile);
+    if (index < 0) return null;
+    counts[index]++;
+    if (counts[index] > 4) return null;
+  }
+  return counts;
+}
+
 function canFormMelds(counts, meldsLeft) {
   const memo = new Map();
 
@@ -87,31 +98,44 @@ function isSevenPairs(counts) {
   return pairs === 7;
 }
 
-export function getMahjongWaits(handTiles) {
-  if (!Array.isArray(handTiles) || ![4, 7, 10, 13].includes(handTiles.length)) {
-    return { status: 'HAND_COUNT_ERROR', waits: [] };
+export function getMahjongWaits(handTiles, remainingCounts = null) {
+  if (!Array.isArray(handTiles) || ![1, 4, 7, 10, 13].includes(handTiles.length)) {
+    return { status: 'HAND_COUNT_ERROR', waits: [], totalRemaining: 0 };
   }
 
   const meldCount = (handTiles.length - 1) / 3;
-  const counts = new Uint8Array(TILE_TYPES);
-
-  for (const tile of handTiles) {
-    const index = tileToIndex(tile);
-    if (index < 0) return { status: 'INVALID_HAND', waits: [] };
-    counts[index]++;
-    if (counts[index] > 4) return { status: 'INVALID_HAND', waits: [] };
-  }
+  const counts = makeCounts(handTiles);
+  if (!counts) return { status: 'INVALID_HAND', waits: [], totalRemaining: 0 };
 
   const waits = [];
   for (let i = 0; i < TILE_TYPES; i++) {
+    // Structural waits intentionally do not exclude a fifth copy.
+    const ownCount = counts[i];
     counts[i]++;
     const standard = isStandardWin(counts, meldCount);
     const sevenPairs = meldCount === 4 && isSevenPairs(counts);
-    if (standard || sevenPairs) waits.push(indexToTile(i, Math.max(0, 4 - (counts[i] - 1))));
+    // remainingCounts already contains only eligible hidden copies:
+    // face-down tiles, opponents' standing concealed tiles, and opponents' held tiles.
+    // The player's own hand is excluded by the server, so do not subtract ownCount again.
+    const remaining = Array.isArray(remainingCounts)
+      ? Math.max(0, Number(remainingCounts[i]) || 0)
+      : Math.max(0, 4 - ownCount);
+    if (standard || sevenPairs) waits.push(indexToTile(i, remaining));
     counts[i]--;
   }
 
+  const totalRemaining = waits.reduce((sum, wait) => sum + wait.remaining, 0);
   return waits.length
-    ? { status: 'TENPAI', waits }
-    : { status: 'NOT_TENPAI', waits: [] };
+    ? { status: 'TENPAI', waits, totalRemaining }
+    : { status: 'NOT_TENPAI', waits: [], totalRemaining: 0 };
+}
+
+export function isWinningHand(handTiles) {
+  if (!Array.isArray(handTiles) || ![2, 5, 8, 11, 14].includes(handTiles.length)) return false;
+
+  const counts = makeCounts(handTiles);
+  if (!counts) return false;
+
+  const meldCount = (handTiles.length - 2) / 3;
+  return isStandardWin(counts, meldCount) || (meldCount === 4 && isSevenPairs(counts));
 }

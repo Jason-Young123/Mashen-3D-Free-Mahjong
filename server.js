@@ -122,10 +122,37 @@ function serializeTile(tile, viewerSeat) {
   return { ...visible, concealed: false };
 }
 
+function waitTileIndex(tile) {
+  const value = Number(tile.value);
+  if (tile.type === 'tiao' && Number.isInteger(value) && value >= 1 && value <= 9) return value - 1;
+  if (tile.type === 'tong' && Number.isInteger(value) && value >= 1 && value <= 9) return value + 8;
+  if (tile.type === 'wan' && Number.isInteger(value) && value >= 1 && value <= 9) return value + 17;
+  if (tile.type === 'feng') {
+    const honors = ['東', '南', '西', '北', '中', '發', '白'];
+    const index = honors.indexOf(String(tile.value));
+    if (index >= 0) return index + 27;
+  }
+  return -1;
+}
+
+function getWaitRemainingCounts(viewerSeat) {
+  const counts = Array(34).fill(0);
+  for (const tile of tiles.values()) {
+    const faceDown = tile.faceUp === false && tile.area !== 'hand' && tile.area !== 'held';
+    const opponentHand = tile.area === 'hand' && tile.standing && Number.isInteger(tile.handSeat) && tile.handSeat !== viewerSeat;
+    const opponentHeld = tile.area === 'held' && Number.isInteger(tile.heldBy) && tile.heldBy !== viewerSeat;
+    if (!faceDown && !opponentHand && !opponentHeld) continue;
+    const index = waitTileIndex(tile);
+    if (index >= 0) counts[index]++;
+  }
+  return counts;
+}
+
 function tableSnapshot(viewerSeat) {
   return {
     type: 'TABLE_STATE',
     tableVersion,
+    waitRemainingCounts: getWaitRemainingCounts(viewerSeat),
     tiles: [...tiles.values()].map((tile) => serializeTile(tile, viewerSeat)),
     hands,
     scores,
@@ -190,7 +217,7 @@ function broadcastTiles(updated) {
   if (!updated.length) return;
   for (const ws of clients) {
     if (ws.readyState !== WebSocket.OPEN || !Number.isInteger(ws.seat)) continue;
-    send(ws, { type: 'TILES_UPDATE', tiles: updated.map((tile) => serializeTile(tile, ws.seat)) });
+    send(ws, { type: 'TILES_UPDATE', tiles: updated.map((tile) => serializeTile(tile, ws.seat)), waitRemainingCounts: getWaitRemainingCounts(ws.seat) });
   }
 }
 

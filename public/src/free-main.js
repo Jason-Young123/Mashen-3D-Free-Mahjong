@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { createTileFactory, tileQuaternion } from './tile-factory.js?v=0.0.4';
-import { getMahjongWaits } from './mahjong-wait.js?v=0.0.9';
+import { getMahjongWaits, isWinningHand } from './mahjong-wait.js?v=0.0.14';
 
 const SEAT_NAMES = ['东', '南', '西', '北'];
 const SEAT_YAW = [Math.PI / 2, 0, -Math.PI / 2, Math.PI];
@@ -41,6 +41,8 @@ const revealHandButton = document.querySelector('#revealHandBtn');
 const waitHintButton = document.querySelector('#waitHintBtn');
 const waitHintPanel = document.querySelector('#waitHintPanel');
 const waitHintContent = document.querySelector('#waitHintContent');
+const waitHintTotal = document.querySelector('#waitHintTotal');
+const huButton = document.querySelector('.action-btn.hu[data-action="hu"]');
 const stylePanel = document.querySelector('#stylePanel');
 const stylePanelToggle = document.querySelector('#stylePanelToggle');
 const ledgerScroll = document.querySelector('#ledgerScroll');
@@ -73,7 +75,11 @@ let ws, connected = false, heldIds = [], pendingGrabIds = new Set();
 let hoveredTileId = null, lastMoveSent = 0;
 let tiles = new Map(), tileMeshes = new Map(), players = [null, null, null, null], scores = [0, 0, 0, 0];
 let roundNumber = 1, roundHistory = [], ledgerVisible = false, activeNextRoundProposal = null;
-let waitHintVisible = false, waitHintHandSignature = null;
+let waitHintVisible = false, waitHintHandSignature = null, handStatusSignature = null;
+let discardHintMarkers = new Map(), discardHintGeometry = null, discardHintMaterial = null;
+let waitHintAutoOpen = false, waitHintAutoOpenTileId = null;
+let waitRemainingCounts = Array(34).fill(0);
+let huFlashActive = false, huFlashHandCount = null;
 let openSocialSeat = null, openEmojiMenu = false;
 let toastTimer = null, centerNoticeTimer = null, dialogConfirmHandler = null, dialogCancelHandler = null;
 let pointerNdc = new THREE.Vector2(2, 2), pointerInside = false;
@@ -319,7 +325,7 @@ function handZoneHalfWidth(count) {
 }
 
 function handGuideSegments(seat, halfWidth) {
-  const y = TABLE_TOP + .025, guideDepth = 1.2, inner = HAND_DIST - guideDepth / 2, outer = HAND_DIST + guideDepth / 2;
+  const y = TABLE_TOP + .025, guideDepth = 1.8, inner = HAND_DIST - guideDepth / 2, outer = HAND_DIST + guideDepth / 2;
   if (seat === 0) return [
     [[inner, y, -halfWidth], [outer, y, -halfWidth]],
     [[inner, y, halfWidth], [outer, y, halfWidth]],
@@ -585,16 +591,63 @@ function setLedgerVisible(visible) {
   if (ledgerVisible) { renderLedger(); ledgerScroll.scrollTop = ledgerScroll.scrollHeight; }
 }
 
-function renderWaitHintPanel(force = false) {
-  if (!waitHintContent) return;
-  const hand = [...tiles.values()].filter((tile) =>
+function getOwnStandingHandTiles() {
+  return [...tiles.values()].filter((tile) =>
     tile.area === 'hand' && tile.standing && tile.handSeat === mySeat &&
     tile.heldBy === null && !tile.concealed && tile.type !== 'unknown'
   );
-  const signature = hand.map((tile) => `${tile.type}:${tile.value}`).sort().join('|');
+}
+
+function waitTileIndex(tile) {
+  const value = Number(tile.value);
+  if (tile.type === 'tiao' && Number.isInteger(value) && value >= 1 && value <= 9) return value - 1;
+  if (tile.type === 'tong' && Number.isInteger(value) && value >= 1 && value <= 9) return value + 8;
+  if (tile.type === 'wan' && Number.isInteger(value) && value >= 1 && value <= 9) return value + 17;
+  if (tile.type === 'feng') {
+    const honors = ['東', '南', '西', '北', '中', '發', '白'];
+    const index = honors.indexOf(String(tile.value));
+    if (index >= 0) return index + 27;
+  }
+  return -1;
+}
+
+function getWaitRemainingCounts() {
+  return Array.isArray(waitRemainingCounts) && waitRemainingCounts.length === 34
+    ? [...waitRemainingCounts]
+    : Array(34).fill(0);
+}
+
+function appendWaitItems(container, waits, prefix) {
+  container.replaceChildren();
+  for (const wait of waits) {
+    const item = document.createElement('div');
+    item.className = `${prefix}-item`;
+
+    const image = document.createElement('div');
+    image.className = `${prefix}-tile${wait.remaining === 0 ? ' unavailable' : ''}`;
+    image.setAttribute('role', 'img');
+    image.setAttribute('aria-label', `${wait.type === 'feng' ? wait.value : `${wait.value}${wait.type === 'tiao' ? '条' : wait.type === 'tong' ? '筒' : '万'}`}`);
+    const col = wait.atlasIndex % 9, row = Math.floor(wait.atlasIndex / 9);
+    image.style.backgroundPosition = `${col / 8 * 100}% ${row / 3 * 100}%`;
+
+    const remaining = document.createElement('span');
+    remaining.className = `${prefix}-remaining`;
+    remaining.textContent = `余${wait.remaining}`;
+
+    item.append(image, remaining);
+    container.append(item);
+  }
+}
+
+function renderWaitHintPanel(force = false, handOverride = null, resultOverride = null) {
+  if (!waitHintContent) return;
+  const hand = handOverride || getOwnStandingHandTiles();
+  const remainingCounts = getWaitRemainingCounts();
+  const signature = `${hand.map((tile) => `${tile.type}:${tile.value}`).sort().join('|')}#${remainingCounts.join(',')}`;
   if (!force && signature === waitHintHandSignature) return;
   waitHintHandSignature = signature;
-  const result = getMahjongWaits(hand);
+  const result = resultOverride || getMahjongWaits(hand, remainingCounts);
+  waitHintTotal.textContent = result.status === 'TENPAI' ? `共${result.totalRemaining}` : '';
   waitHintContent.replaceChildren();
 
   if (result.status === 'HAND_COUNT_ERROR' || result.status === 'INVALID_HAND') {
@@ -613,32 +666,101 @@ function renderWaitHintPanel(force = false) {
     return;
   }
 
-  for (const wait of result.waits) {
-    const item = document.createElement('div');
-    item.className = 'wait-hint-item';
+  appendWaitItems(waitHintContent, result.waits, 'wait-hint');
+}
 
-    const image = document.createElement('div');
-    image.className = 'wait-hint-tile';
-    image.setAttribute('role', 'img');
-    image.setAttribute('aria-label', `${wait.type === 'feng' ? wait.value : `${wait.value}${wait.type === 'tiao' ? '条' : wait.type === 'tong' ? '筒' : '万'}`}`);
-    const col = wait.atlasIndex % 9, row = Math.floor(wait.atlasIndex / 9);
-    image.style.backgroundPosition = `${col / 8 * 100}% ${row / 3 * 100}%`;
-
-    const remaining = document.createElement('span');
-    remaining.className = 'wait-hint-remaining';
-    remaining.textContent = `余${wait.remaining}`;
-
-    item.append(image, remaining);
-    waitHintContent.append(item);
+function updateDiscardHintMarkers(hand) {
+  const candidates = new Map();
+  const remainingCounts = getWaitRemainingCounts();
+  if ([2, 5, 8, 11, 14].includes(hand.length)) {
+    for (const tile of hand) {
+      const afterDiscard = hand.filter((item) => item.id !== tile.id);
+      const result = getMahjongWaits(afterDiscard, remainingCounts);
+      if (result.status === 'TENPAI') candidates.set(tile.id, tile);
+    }
   }
+
+  for (const [id, marker] of discardHintMarkers) {
+    if (candidates.has(id)) continue;
+    scene.remove(marker);
+    discardHintMarkers.delete(id);
+  }
+
+  if (!candidates.size) return;
+  if (!discardHintGeometry) {
+    discardHintGeometry = new THREE.ConeGeometry(.14, .22, 3);
+    discardHintMaterial = new THREE.MeshStandardMaterial({
+      color: '#f0a52f', emissive: '#a84b08', emissiveIntensity: .48,
+      metalness: .28, roughness: .34,
+    });
+  }
+
+  for (const [id, tile] of candidates) {
+    let marker = discardHintMarkers.get(id);
+    if (!marker) {
+      marker = new THREE.Mesh(discardHintGeometry, discardHintMaterial);
+      marker.rotation.set(0, SEAT_YAW[mySeat], Math.PI);
+      marker.userData.tileId = id;
+      marker.castShadow = true;
+      marker.receiveShadow = false;
+      marker.renderOrder = 6;
+      scene.add(marker);
+      discardHintMarkers.set(id, marker);
+    }
+    const mesh = tileMeshes.get(id);
+    const position = mesh?.position || tile.position;
+    marker.position.set(position.x, position.y + TILE_H / 2 + .16, position.z);
+  }
+}
+
+function updateHandStatus() {
+  const hand = getOwnStandingHandTiles();
+  const remainingCounts = getWaitRemainingCounts();
+  const signature = `${hand.map((tile) => `${tile.id}:${tile.type}:${tile.value}`).sort().join('|')}#${remainingCounts.join(',')}`;
+  if (signature === handStatusSignature) {
+    if (waitHintVisible || waitHintAutoOpen) renderWaitHintPanel(false, hand);
+    return;
+  }
+  handStatusSignature = signature;
+  const waitResult = getMahjongWaits(hand, remainingCounts);
+  waitHintButton.classList.toggle('tenpai', waitResult.status === 'TENPAI');
+  if (huFlashActive && hand.length !== huFlashHandCount) {
+    huFlashActive = false;
+    huFlashHandCount = null;
+  }
+  if (!huFlashActive && isWinningHand(hand)) {
+    huFlashActive = true;
+    huFlashHandCount = hand.length;
+  }
+  huButton?.classList.toggle('hu-ready', huFlashActive);
+  updateDiscardHintMarkers(hand);
+  if (waitHintVisible || waitHintAutoOpen) renderWaitHintPanel(false, hand, waitResult);
+}
+
+function syncWaitHintPanel(force = false, hand = null, result = null) {
+  const visible = waitHintVisible || waitHintAutoOpen;
+  waitHintPanel.hidden = !visible;
+  waitHintButton.setAttribute('aria-expanded', String(visible));
+  waitHintButton.classList.toggle('active', visible);
+  if (visible) renderWaitHintPanel(force, hand, result);
+}
+
+function openWaitHintForDiscard(tileId, hand, result) {
+  waitHintAutoOpen = true;
+  waitHintAutoOpenTileId = tileId;
+  syncWaitHintPanel(true, hand, result);
+}
+
+function closeWaitHintAutoOpen() {
+  if (!waitHintAutoOpen) return;
+  waitHintAutoOpen = false;
+  waitHintAutoOpenTileId = null;
+  syncWaitHintPanel(true);
 }
 
 function setWaitHintVisible(visible) {
   waitHintVisible = !!visible;
-  waitHintPanel.hidden = !waitHintVisible;
-  waitHintButton.setAttribute('aria-expanded', String(waitHintVisible));
-  waitHintButton.classList.toggle('active', waitHintVisible);
-  if (waitHintVisible) renderWaitHintPanel(true);
+  syncWaitHintPanel(true);
 }
 
 function bindStyleControls() {
@@ -1001,16 +1123,24 @@ function updateMatchingHighlights() {
 }
 
 function clearTileMeshes() {
+  waitRemainingCounts = Array(34).fill(0);
   for (const mesh of tileMeshes.values()) {
     tileGroup.remove(mesh); tileFactory.disposeMesh(mesh);
   }
   tileMeshes.clear(); tiles.clear(); heldIds = []; pendingGrabIds.clear();
+  handStatusSignature = null; waitHintHandSignature = null; huFlashActive = false; huFlashHandCount = null;
+  waitHintAutoOpen = false; waitHintAutoOpenTileId = null;
+  for (const marker of discardHintMarkers.values()) scene.remove(marker);
+  discardHintMarkers.clear();
+  syncWaitHintPanel(true);
   hoveredTileId = null;
   cursorDot.visible = false;
 }
 
 function applyTableState(snapshot) {
   clearTileMeshes();
+  waitRemainingCounts = Array.isArray(snapshot.waitRemainingCounts) && snapshot.waitRemainingCounts.length === 34
+    ? snapshot.waitRemainingCounts : Array(34).fill(0);
   scores = snapshot.scores || [0, 0, 0, 0];
   roundNumber = snapshot.roundNumber || 1;
   roundHistory = snapshot.roundHistory || [];
@@ -1028,7 +1158,7 @@ function applyTableState(snapshot) {
   }
   updateMatchingHighlights();
   updateHandZoneGuides();
-  if (waitHintVisible) renderWaitHintPanel();
+  updateHandStatus();
   renderScoreboards();
   setStatus(`已连接 · ${players.filter(Boolean).length}/4 人在线`, true);
 }
@@ -1036,6 +1166,14 @@ function applyTableState(snapshot) {
 function applyTileUpdate(tile) {
   const previous = tiles.get(tile.id);
   if (!previous) return;
+  let pickedWaitState = null;
+  const releasedAutoHintTile = waitHintAutoOpen && waitHintAutoOpenTileId === tile.id &&
+    previous.heldBy === mySeat && tile.heldBy !== mySeat;
+  if (previous.area === 'hand' && previous.standing && previous.handSeat === mySeat && tile.heldBy === mySeat) {
+    const handAfterPickup = getOwnStandingHandTiles().filter((item) => item.id !== tile.id);
+    const result = getMahjongWaits(handAfterPickup, getWaitRemainingCounts());
+    if (result.status === 'TENPAI') pickedWaitState = { hand: handAfterPickup, result };
+  }
   tiles.set(tile.id, tile);
   const heldIndex = heldIds.indexOf(tile.id);
   if (tile.heldBy === mySeat && heldIndex < 0) heldIds.push(tile.id);
@@ -1056,6 +1194,8 @@ function applyTileUpdate(tile) {
     tileMeshes.set(tile.id, nextMesh); tileGroup.add(nextMesh);
   }
   updateTilePose(tile, tile.heldBy === mySeat);
+  if (pickedWaitState) openWaitHintForDiscard(tile.id, pickedWaitState.hand, pickedWaitState.result);
+  if (releasedAutoHintTile) closeWaitHintAutoOpen();
 }
 
 function updatePlayers(nextPlayers) {
@@ -1079,10 +1219,11 @@ function connect() {
     } else if (message.type === 'TABLE_STATE') {
       applyTableState(message);
     } else if (message.type === 'TILES_UPDATE') {
+      if (Array.isArray(message.waitRemainingCounts) && message.waitRemainingCounts.length === 34) waitRemainingCounts = message.waitRemainingCounts;
       for (const tile of message.tiles) applyTileUpdate(tile);
       updateMatchingHighlights();
       updateHandZoneGuides();
-      if (waitHintVisible) renderWaitHintPanel();
+      updateHandStatus();
     } else if (message.type === 'HAND_SORTED') {
       showToast(message.count ? '手牌已按牌型整理' : '当前没有可整理的手牌', 1000);
     } else if (message.type === 'HAND_REVEALED') {
@@ -1126,16 +1267,19 @@ function connect() {
       if (tiles.get(message.tileId)?.heldBy === mySeat && !heldIds.includes(message.tileId)) heldIds.push(message.tileId);
       updateHeldAtPointer(true);
       updateMatchingHighlights();
+      updateHandStatus();
     } else if (message.type === 'CANCEL_OK') {
       heldIds = heldIds.filter((id) => id !== message.tileId);
       pendingGrabIds.delete(message.tileId);
       updateMatchingHighlights();
+      updateHandStatus();
       showToast('已撤销拾取', 700);
     } else if (message.type === 'CANCELS_OK') {
       const cancelled = new Set(message.tileIds || []);
       heldIds = heldIds.filter((id) => !cancelled.has(id));
       for (const id of cancelled) pendingGrabIds.delete(id);
       updateMatchingHighlights();
+      updateHandStatus();
       showToast('已撤销全部拾取', 700);
     } else if (message.type === 'ACTION_REJECTED') {
       if (message.tileId) pendingGrabIds.delete(message.tileId);
@@ -1426,6 +1570,10 @@ function animate() {
     if (p) mesh.position.lerp(p, alpha);
     if (q) mesh.quaternion.slerp(q, alpha);
   }
+  for (const [id, marker] of discardHintMarkers) {
+    const mesh = tileMeshes.get(id);
+    if (mesh) marker.position.set(mesh.position.x, mesh.position.y + TILE_H / 2 + .16, mesh.position.z);
+  }
   controls.update();
   const now = performance.now();
   updateDiceAnimation(delta, now);
@@ -1458,7 +1606,7 @@ function bindButtons() {
       onCancel: closeDialog,
     });
   });
-  waitHintButton.addEventListener('click', () => setWaitHintVisible(!waitHintVisible));
+  waitHintButton.addEventListener('click', () => { if (!waitHintAutoOpen) setWaitHintVisible(!waitHintVisible); });
   stylePanelToggle.addEventListener('click', () => {
     const collapsed = stylePanel.classList.toggle('collapsed');
     stylePanelToggle.textContent = collapsed ? '›' : '‹';

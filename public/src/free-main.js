@@ -12,6 +12,8 @@ const SEAT_NAMES = ['东', '南', '西', '北'];
 const DEFAULT_CAMERA_POSITIONS = [[23, 17, 0], [0, 17, 23], [-23, 17, 0], [0, 17, -23]];
 const DEFAULT_TABLE_COLOR = '#176B45';
 const DROP_PREVIEW_PREFERENCE = 'mahjongDropPreview';
+const DISCARD_HINT_PREFERENCE = 'mahjongDiscardHints';
+const PLAYER_INTERACTION_PREFERENCE = 'mahjongPlayerInteractions';
 const DICE_FACE_VALUES = [6, 1, 2, 5, 3, 4];
 const DICE_FACE_NORMALS = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, -1)];
 const DICE_UP = new THREE.Vector3(0, 1, 0);
@@ -36,6 +38,9 @@ const dialogTitle = document.querySelector('#dialogTitle');
 const dialogMessage = document.querySelector('#dialogMessage');
 const dialogConfirm = document.querySelector('#dialogConfirm');
 const dialogCancel = document.querySelector('#dialogCancel');
+const helpToggle = document.querySelector('#helpToggle');
+const helpOverlay = document.querySelector('#helpOverlay');
+const helpConfirm = document.querySelector('#helpConfirm');
 const ledgerToggle = document.querySelector('#ledgerToggle');
 const ledgerPanel = document.querySelector('#ledgerPanel');
 const sortHandButton = document.querySelector('#sortHandBtn');
@@ -47,6 +52,8 @@ const waitHintTotal = document.querySelector('#waitHintTotal');
 const huButton = document.querySelector('.action-btn.hu[data-action="hu"]');
 const stylePanelContent = document.querySelector('#stylePanelContent');
 const dropPreviewToggle = document.querySelector('#dropPreviewToggle');
+const discardHintToggle = document.querySelector('#discardHintToggle');
+const playerInteractionToggle = document.querySelector('#playerInteractionToggle');
 const dropPreviewNotice = document.querySelector('#dropPreviewNotice');
 const stylePanelToggle = document.querySelector('#stylePanelToggle');
 const ledgerScroll = document.querySelector('#ledgerScroll');
@@ -86,9 +93,10 @@ let discardHintRecommendedLabels = new Map(), discardHintLabelGeometry = null, d
 let waitHintAutoOpen = false, waitHintAutoOpenTileId = null;
 let waitRemainingCounts = Array(34).fill(0);
 let huFlashActive = false, huFlashHandCount = null;
-let openSocialSeat = null, openEmojiMenu = false;
+let openSocialSeat = null, openEmojiMenu = false, playerInteractionsEnabled = true, socialInteractionGeneration = 0;
 let toastTimer = null, centerNoticeTimer = null, dialogConfirmHandler = null, dialogCancelHandler = null;
 let pointerNdc = new THREE.Vector2(2, 2), pointerInside = false;
+let pointerClientX = -1, pointerClientY = -1, pointerPositionKnown = false;
 const raycaster = new THREE.Raycaster();
 const tablePlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -TABLE_TOP);
 const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 3.95);
@@ -100,6 +108,7 @@ const SOCIAL_ITEMS = [
   { id: 'egg', icon: '🥚', label: '鸡蛋', impact: '💦', color: '#f0d27b' },
 ];
 const EMOJI_REACTIONS = ['😄', '😍', '😉', '😭', '🤔', '🙄', '🤮', '🥵', '☠️', '👍', '👎', '🤏'];
+const INTERACTIVE_UI_SELECTOR = 'button, input, select, textarea, label, a[href], [role="button"], [role="switch"], .style-panel-content:not([hidden]), .ledger-panel:not([hidden]), .wait-hint-panel:not([hidden]), .score-card, .avatar.interactive, .emoji-menu, .social-menu, .help-overlay:not([hidden]), .dialog-overlay:not([hidden])';
 
 function makeCanvasTexture(draw, width = 512, height = 512) {
   const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height;
@@ -509,12 +518,22 @@ function openDialog({ title, message, confirmText = '确认', cancelText = '取�
 
 function showNextRoundDialog(proposal) {
   activeNextRoundProposal = proposal;
+  const required = Number.isInteger(proposal.required) ? proposal.required : 4;
   const approved = proposal.approvals.includes(mySeat);
-  const approvalText = `已确认 ${proposal.approvals.length}/4 位玩家`;
-  if (mySeat === proposal.requesterSeat) {
+  const approvalText = `已确认 ${proposal.approvals.length}/${required} 位在线玩家`;
+  if (mySeat === proposal.requesterSeat && required === 1 && !approved) {
+    openDialog({
+      title: '确认开始下一局？',
+      message: '当前只有你一人在线。确认后将立即开始下一局。',
+      confirmText: '确认开始',
+      cancelText: '取消',
+      onConfirm: () => { dialogConfirm.disabled = true; send({ type: 'NEXT_ROUND_CONFIRM', proposalId: proposal.proposalId }); },
+      onCancel: () => send({ type: 'NEXT_ROUND_CANCEL', proposalId: proposal.proposalId }),
+    });
+  } else if (mySeat === proposal.requesterSeat) {
     openDialog({
       title: '下一局申请已发出',
-      message: `你已发起下一局申请。${approvalText}，等待其他玩家确认。`,
+      message: `你已发起下一局申请。${approvalText}，等待其他在线玩家确认。`,
       showConfirm: false,
       cancelText: '撤回申请',
       onCancel: () => send({ type: 'NEXT_ROUND_CANCEL', proposalId: proposal.proposalId }),
@@ -590,7 +609,9 @@ function setLedgerVisible(visible) {
   ledgerVisible = !!visible;
   ledgerPanel.hidden = !ledgerVisible;
   ledgerToggle.setAttribute('aria-expanded', String(ledgerVisible));
-  ledgerToggle.textContent = ledgerVisible ? '收起流水' : '流水';
+  const label = ledgerVisible ? '收起流水' : '展开流水';
+  ledgerToggle.title = label;
+  ledgerToggle.setAttribute('aria-label', label);
   if (ledgerVisible) { renderLedger(); ledgerScroll.scrollTop = ledgerScroll.scrollHeight; }
 }
 
@@ -698,6 +719,13 @@ function createDiscardHintLabelResources() {
 
 
 function updateDiscardHintMarkers(hand) {
+  if (!discardHintToggle.checked) {
+    for (const marker of discardHintMarkers.values()) scene.remove(marker);
+    discardHintMarkers.clear();
+    for (const label of discardHintRecommendedLabels.values()) scene.remove(label);
+    discardHintRecommendedLabels.clear();
+    return;
+  }
   const candidates = new Map();
   const remainingCounts = getWaitRemainingCounts();
   if ([2, 5, 8, 11, 14].includes(hand.length)) {
@@ -710,9 +738,12 @@ function updateDiscardHintMarkers(hand) {
 
   const recommendedIds = new Set();
   if (candidates.size) {
-    const maxRemaining = Math.max(...[...candidates.values()].map((candidate) => candidate.totalRemaining));
-    for (const [id, candidate] of candidates) {
-      if (candidate.totalRemaining === maxRemaining) recommendedIds.add(id);
+    const totals = [...candidates.values()].map((candidate) => candidate.totalRemaining);
+    const maxRemaining = Math.max(...totals);
+    if (totals.some((total) => total < maxRemaining)) {
+      for (const [id, candidate] of candidates) {
+        if (candidate.totalRemaining === maxRemaining) recommendedIds.add(id);
+      }
     }
   }
 
@@ -870,27 +901,28 @@ function setStatus(text, online = connected) {
 }
 
 function toggleSocialMenu(seat) {
-  if (seat === mySeat || !players[seat]?.connected) return;
+  if (!playerInteractionsEnabled || seat === mySeat || !players[seat]?.connected) return;
   openEmojiMenu = false;
   openSocialSeat = openSocialSeat === seat ? null : seat;
   renderScoreboards();
 }
 
 function toggleEmojiMenu() {
-  if (!players[mySeat]?.connected) return;
+  if (!playerInteractionsEnabled || !players[mySeat]?.connected) return;
   openSocialSeat = null;
   openEmojiMenu = !openEmojiMenu;
   renderScoreboards();
 }
 
 function sendEmojiReaction(emoji) {
-  if (!EMOJI_REACTIONS.includes(emoji)) return;
+  if (!playerInteractionsEnabled || !EMOJI_REACTIONS.includes(emoji)) return;
   send({ type: 'EMOJI_REACTION', emoji });
   openEmojiMenu = false;
   renderScoreboards();
 }
 
 function animateEmojiReaction(message) {
+  if (!playerInteractionsEnabled) return;
   const seat = Number(message.seat), emoji = String(message.emoji || '');
   if (!Number.isInteger(seat) || seat < 0 || seat > 3 || !EMOJI_REACTIONS.includes(emoji)) return;
   const avatar = scoreboardRoot.querySelector(`.score-card[data-seat="${seat}"] .avatar`);
@@ -922,11 +954,12 @@ function animateEmojiReaction(message) {
 }
 
 function sendSocialInteraction(targetSeat, item) {
-  if (targetSeat === mySeat || !SOCIAL_ITEMS.some((entry) => entry.id === item)) return;
+  if (!playerInteractionsEnabled || targetSeat === mySeat || !SOCIAL_ITEMS.some((entry) => entry.id === item)) return;
   send({ type: 'SOCIAL_INTERACTION', targetSeat, item });
 }
 
 function showSocialImpact(targetAvatar, item) {
+  if (!playerInteractionsEnabled) return;
   const entry = SOCIAL_ITEMS.find((value) => value.id === item);
   if (!entry || !targetAvatar) return;
   targetAvatar.style.setProperty('--social-hit-color', entry.color);
@@ -948,6 +981,8 @@ function showSocialImpact(targetAvatar, item) {
 }
 
 function animateSocialInteraction(message) {
+  if (!playerInteractionsEnabled) return;
+  const generation = socialInteractionGeneration;
   const entry = SOCIAL_ITEMS.find((value) => value.id === message.item);
   const sourceAvatar = scoreboardRoot.querySelector(`.score-card[data-seat="${message.fromSeat}"] .avatar`);
   const targetAvatar = scoreboardRoot.querySelector(`.score-card[data-seat="${message.targetSeat}"] .avatar`);
@@ -968,12 +1003,14 @@ function animateSocialInteraction(message) {
   ], { duration: 720, easing: 'cubic-bezier(.18,.72,.25,1)' });
   animation.onfinish = () => {
     projectile.remove();
+    if (!playerInteractionsEnabled || generation !== socialInteractionGeneration) return;
     const currentTarget = scoreboardRoot.querySelector(`.score-card[data-seat="${message.targetSeat}"] .avatar`);
     showSocialImpact(currentTarget || targetAvatar, entry.id);
   };
 }
 
 function renderScoreboards() {
+  if (!playerInteractionsEnabled) { openSocialSeat = null; openEmojiMenu = false; }
   if (openSocialSeat !== null && (openSocialSeat === mySeat || !players[openSocialSeat]?.connected)) openSocialSeat = null;
   if (!players[mySeat]?.connected) openEmojiMenu = false;
   scoreboardRoot.replaceChildren();
@@ -986,7 +1023,7 @@ function renderScoreboards() {
     card.className = `score-card ${positions[relative]}${seat === mySeat ? ' me' : ''}${player && !player.connected ? ' disconnected' : ''}${openSocialSeat === seat ? ' social-open' : ''}${seat === mySeat && openEmojiMenu ? ' emoji-open' : ''}`;
     const avatarWrap = document.createElement('div'); avatarWrap.className = 'avatar-wrap';
     const avatar = document.createElement('div'); avatar.className = 'avatar'; avatar.textContent = player?.avatar || '👤';
-    if (player?.connected) {
+    if (player?.connected && playerInteractionsEnabled) {
       avatar.classList.add('interactive'); avatar.setAttribute('role', 'button'); avatar.tabIndex = 0;
       avatar.title = seat === mySeat ? '点击选择表情' : `点击与${SEAT_NAMES[seat]}位${player.name}互动`;
       avatar.addEventListener('click', (event) => { event.stopPropagation(); seat === mySeat ? toggleEmojiMenu() : toggleSocialMenu(seat); });
@@ -995,7 +1032,7 @@ function renderScoreboards() {
       });
     }
     avatarWrap.append(avatar);
-    if (seat === mySeat && openEmojiMenu) {
+    if (seat === mySeat && openEmojiMenu && playerInteractionsEnabled) {
       const menu = document.createElement('div'); menu.className = 'emoji-menu'; menu.setAttribute('aria-label', '选择表情');
       for (const emoji of EMOJI_REACTIONS) {
         const button = document.createElement('button'); button.type = 'button'; button.className = 'emoji-option'; button.textContent = emoji; button.title = `发送 ${emoji}`;
@@ -1004,7 +1041,7 @@ function renderScoreboards() {
       }
       avatarWrap.append(menu);
     }
-    if (openSocialSeat === seat) {
+    if (openSocialSeat === seat && playerInteractionsEnabled) {
       const menu = document.createElement('div'); menu.className = 'social-menu';
       for (const item of SOCIAL_ITEMS) {
         const button = document.createElement('button'); button.type = 'button'; button.className = `social-option social-option-${item.id}`;
@@ -1314,9 +1351,9 @@ function connect() {
     } else if (message.type === 'PLAYER_ACTION') {
       showPlayerAction(message.seat, message.action);
     } else if (message.type === 'SOCIAL_INTERACTION') {
-      animateSocialInteraction(message);
+      if (playerInteractionsEnabled) animateSocialInteraction(message);
     } else if (message.type === 'EMOJI_REACTION') {
-      animateEmojiReaction(message);
+      if (playerInteractionsEnabled) animateEmojiReaction(message);
     } else if (message.type === 'PLAYER_OFFLINE') {
       showCenterNotice(`${SEAT_NAMES[message.seat]}位${message.name}已离线`);
     } else if (message.type === 'NOTICE') {
@@ -1325,17 +1362,17 @@ function connect() {
       location.href = '/';
     } else if (message.type === 'NEXT_ROUND_PROGRESS') {
       closeScoreEditor();
-      showNextRoundDialog({ proposalId: message.proposalId, requesterSeat: message.requesterSeat, requesterName: message.requesterName, approvals: message.approvals || [] });
+      showNextRoundDialog({ proposalId: message.proposalId, requesterSeat: message.requesterSeat, requesterName: message.requesterName, approvals: message.approvals || [], required: message.required });
     } else if (message.type === 'NEXT_ROUND_CANCELLED') {
       closeScoreEditor(); activeNextRoundProposal = null; closeDialog();
-      if (message.reason === 'rejected') showCenterNotice(`${SEAT_NAMES[message.seat]}位${message.name}拒绝了下一局申请`);
+      if (message.reason === 'rejected') showCenterNotice(message.seat === mySeat ? '你取消了下一局申请' : `${SEAT_NAMES[message.seat]}位${message.name}拒绝了下一局申请`);
       else if (message.reason === 'player_left' || message.reason === 'player_disconnected') showCenterNotice('玩家离线，下一局申请已取消');
     } else if (message.type === 'NEXT_ROUND_DONE') {
       clearDropPreview();
       closeScoreEditor(); activeNextRoundProposal = null; closeDialog();
       roundNumber = message.roundNumber || roundNumber + 1; roundHistory = message.roundHistory || roundHistory; scores = message.scores || [0, 0, 0, 0];
       updateRoundDisplay(); renderLedger();
-      showCenterNotice(`全员确认通过 · 第 ${roundNumber} 局开始`, 3000);
+      showCenterNotice(`在线玩家均已确认 · 第 ${roundNumber} 局开始`, 3000);
     } else if (message.type === 'GRAB_OK') {
       pendingGrabIds.delete(message.tileId);
       if (tiles.get(message.tileId)?.heldBy === mySeat && !heldIds.includes(message.tileId)) heldIds.push(message.tileId);
@@ -1372,11 +1409,29 @@ function connect() {
   ws.addEventListener('error', () => setStatus('网络连接错误', false));
 }
 
+function isInteractiveElementAt(x, y) {
+  return !!document.elementFromPoint(x, y)?.closest?.(INTERACTIVE_UI_SELECTOR);
+}
+
+function isPointerOverInteractiveUI() {
+  return pointerPositionKnown && isInteractiveElementAt(pointerClientX, pointerClientY);
+}
+
+function updatePointerClientPosition(event) {
+  if (event.pointerType === 'touch') return;
+  pointerClientX = event.clientX; pointerClientY = event.clientY; pointerPositionKnown = true;
+}
+
+function clearPointerClientPosition(event) {
+  if (event.pointerType !== 'touch' && !event.relatedTarget) pointerPositionKnown = false;
+}
+
 function updatePointer(event) {
   const rect = renderer.domElement.getBoundingClientRect();
   dropPreviewDirty = true;
   pointerNdc.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
-  pointerInside = event.target === renderer.domElement && event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom;
+  pointerInside = event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom &&
+    (event.target === renderer.domElement || event.target?.hasPointerCapture?.(event.pointerId)) && !isInteractiveElementAt(event.clientX, event.clientY);
   raycaster.setFromCamera(pointerNdc, camera);
 }
 
@@ -1699,14 +1754,17 @@ function onPointerDown(event) {
 }
 
 function onPointerMove(event) {
+  updatePointerClientPosition(event);
   updatePointer(event);
   if (heldIds.length) updateHeldAtPointer(false);
   updateCursorAndHover();
 }
 
 function onKeyDown(event) {
+  if (!helpOverlay.hidden || isPointerOverInteractiveUI()) return;
   if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
   const target = event.target;
+  if (target?.closest?.(INTERACTIVE_UI_SELECTOR)) return;
   if (target && target !== dropPreviewToggle && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
   const key = event.key.toLowerCase();
   if (key === 'w') {
@@ -1739,6 +1797,10 @@ function bindInteraction() {
   canvas.addEventListener('pointerdown', onPointerDown, true);
   window.addEventListener('pointerdown', onRightPointerDown, true);
   window.addEventListener('pointermove', onPointerMove);
+  window.addEventListener('pointerover', updatePointerClientPosition, true);
+  window.addEventListener('pointerdown', updatePointerClientPosition, true);
+  window.addEventListener('pointerout', clearPointerClientPosition, true);
+  window.addEventListener('blur', () => { pointerPositionKnown = false; });
   document.addEventListener('pointerdown', (event) => {
     const target = event.target;
     if ((openSocialSeat !== null || openEmojiMenu) && !target.closest?.('.social-menu') && !target.closest?.('.emoji-menu') && !target.closest?.('.avatar.interactive')) {
@@ -1801,6 +1863,13 @@ function resetMainView() {
 }
 
 function bindButtons() {
+  helpToggle.addEventListener('click', () => {
+    stylePanelContent.hidden = true;
+    stylePanelToggle.setAttribute('aria-expanded', 'false');
+    helpOverlay.hidden = false;
+    helpConfirm.focus();
+  });
+  helpConfirm.addEventListener('click', () => { helpOverlay.hidden = true; helpToggle.focus(); });
   shuffleButton.addEventListener('click', () => send({ type: 'NEXT_ROUND_REQUEST' }));
   ledgerToggle.addEventListener('click', () => setLedgerVisible(!ledgerVisible));
   sortHandButton.addEventListener('click', () => send({ type: 'SORT_HAND' }));
@@ -1817,6 +1886,14 @@ function bindButtons() {
     });
   });
   waitHintButton.addEventListener('click', () => { if (!waitHintAutoOpen) setWaitHintVisible(!waitHintVisible); });
+  discardHintToggle.addEventListener('change', () => {
+    try {
+      localStorage.setItem(DISCARD_HINT_PREFERENCE, discardHintToggle.checked ? 'on' : 'off');
+    } catch {
+      // Keep the selection active for this page when it cannot be saved.
+    }
+    updateDiscardHintMarkers(getOwnStandingHandTiles());
+  });
   stylePanelToggle.addEventListener('click', () => {
     const open = stylePanelContent.hidden;
     stylePanelContent.hidden = !open;
@@ -1824,9 +1901,32 @@ function bindButtons() {
   });
   try {
     dropPreviewToggle.checked = localStorage.getItem(DROP_PREVIEW_PREFERENCE) !== 'off';
+    discardHintToggle.checked = localStorage.getItem(DISCARD_HINT_PREFERENCE) !== 'off';
   } catch {
-    // The current page can still use the switch when browser storage is unavailable.
+    // The current page can still use the switches when browser storage is unavailable.
   }
+  try {
+    playerInteractionToggle.checked = localStorage.getItem(PLAYER_INTERACTION_PREFERENCE) !== 'off';
+  } catch {
+    playerInteractionToggle.checked = true;
+  }
+  playerInteractionsEnabled = playerInteractionToggle.checked;
+  playerInteractionToggle.addEventListener('change', () => {
+    playerInteractionsEnabled = playerInteractionToggle.checked;
+    try {
+      localStorage.setItem(PLAYER_INTERACTION_PREFERENCE, playerInteractionsEnabled ? 'on' : 'off');
+    } catch {
+      // Keep the selection active for this page when browser storage is unavailable.
+    }
+    if (!playerInteractionsEnabled) {
+      socialInteractionGeneration++;
+      openSocialSeat = null;
+      openEmojiMenu = false;
+      socialEffectsRoot.replaceChildren();
+      scoreboardRoot.querySelectorAll('.avatar.social-hit').forEach((avatar) => avatar.classList.remove('social-hit'));
+    }
+    renderScoreboards();
+  });
   dropPreviewToggle.addEventListener('change', () => {
     try {
       localStorage.setItem(DROP_PREVIEW_PREFERENCE, dropPreviewToggle.checked ? 'on' : 'off');

@@ -20,7 +20,7 @@
 - **独立玩家视角**：每个玩家拥有自己的摄像机视角、方位标识和本地视觉风格设置。
 - **可调桌面风格**：支持背景明暗、牌桌颜色与明暗、牌背颜色和牌面明暗调整；这些视觉设置仅影响当前玩家视角。
 - **玩家与计分板**：支持头像选择及占用校验、本局分数和累计总分、增量修改和直接设定，以及分数变化提示。
-- **对局管理**：支持四人确认后开始下一局、对局数显示、历史流水和累计分数。
+- **对局管理**：所有在线玩家确认后即可开始下一局；单人在线时需二次确认，并支持对局数显示、历史流水和累计分数。
 - **桌面交互**：支持中央骰子槽同步投骰、庄家方位标、吃/碰/杠/胡动作提示、离线通知和危险操作确认。
 - **轻量运行**：基于 Node.js、WebSocket 和 Three.js，无需数据库即可进行四人本机或局域网测试。
 
@@ -64,6 +64,7 @@ http://localhost:8080
 | 操作 | 功能 |
 |---|---|
 | 鼠标左键单击 | 拾取 / 放下麻将牌 |
+| Ctrl + 鼠标左键 | 多选麻将牌 |
 | 鼠标右键单击 | 撤销当前拾取操作 |
 | 按住鼠标左键并拖动 | 旋转摄像机视角 |
 | 鼠标滚轮 | 缩放摄像机视角 |
@@ -150,6 +151,7 @@ All four players can access the same public URL from different locations and joi
 | Action | Function |
 |---|---|
 | Left-click | Pick up / place down a mahjong tile |
+| Ctrl + Left-click | Pick up / place down multiple tiles |
 | Right-click | Undo the current pickup operation |
 | Hold and drag the left mouse button | Rotate the camera view |
 | Mouse wheel | Zoom the camera view |

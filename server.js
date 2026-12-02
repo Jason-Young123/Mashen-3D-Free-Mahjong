@@ -197,11 +197,12 @@ function cancelNextRound(seat = null, reason = 'cancelled') {
 
 function nextRoundProgress() {
   if (!pendingNextRound) return;
-  broadcast({ type: 'NEXT_ROUND_PROGRESS', proposalId: pendingNextRound.id, requesterSeat: pendingNextRound.requesterSeat, requesterName: pendingNextRound.requesterName, approvals: [...pendingNextRound.approvals], required: 4 });
+  const proposal = pendingNextRound;
+  broadcast({ type: 'NEXT_ROUND_PROGRESS', proposalId: proposal.id, requesterSeat: proposal.requesterSeat, requesterName: proposal.requesterName, approvals: [...proposal.approvals], required: proposal.required }, (ws) => proposal.participants.includes(ws.seat));
 }
 
 function completeNextRound() {
-  if (!pendingNextRound || pendingNextRound.approvals.size !== 4) return;
+  if (!pendingNextRound || pendingNextRound.approvals.size !== pendingNextRound.required) return;
   const completedScores = [...scores];
   const previousTotals = roundHistory.length ? [...roundHistory[roundHistory.length - 1].totals] : [0, 0, 0, 0];
   const totals = previousTotals.map((total, seat) => total + completedScores[seat]);
@@ -372,7 +373,7 @@ function handleMessage(ws, message) {
 
   if (message.type === 'LEAVE') {
     const player = players[seat];
-    if (pendingNextRound) cancelNextRound(seat, 'player_left');
+    if (pendingNextRound?.participants.includes(seat)) cancelNextRound(seat, 'player_left');
     const changed = releaseHeldForSeat(seat);
     players[seat] = null;
     broadcastTiles(changed);
@@ -385,22 +386,32 @@ function handleMessage(ws, message) {
 
   if (message.type === 'NEXT_ROUND_REQUEST') {
     if (pendingNextRound) return send(ws, { type: 'NOTICE', message: '已有下一局申请正在等待确认' });
-    if (players.some((player) => !player || player.ws.readyState !== WebSocket.OPEN)) return send(ws, { type: 'NOTICE', message: '需要四位玩家全部在线才能申请下一局' });
-    pendingNextRound = { id: ++nextRoundProposalId, requesterSeat: seat, requesterName: players[seat].name, names: players.map((player) => player?.name || '玩家'), approvals: new Set([seat]) };
+    const participants = players.flatMap((player, playerSeat) => player && player.ws.readyState === WebSocket.OPEN ? [playerSeat] : []);
+    if (!participants.includes(seat)) return;
+    const required = participants.length;
+    pendingNextRound = {
+      id: ++nextRoundProposalId,
+      requesterSeat: seat,
+      requesterName: players[seat].name,
+      names: players.map((player) => player?.name || '玩家'),
+      participants,
+      required,
+      approvals: new Set(required === 1 ? [] : [seat]),
+    };
     nextRoundProgress();
     return;
   }
 
   if (message.type === 'NEXT_ROUND_CONFIRM') {
-    if (!pendingNextRound || Number(message.proposalId) !== pendingNextRound.id) return;
+    if (!pendingNextRound || Number(message.proposalId) !== pendingNextRound.id || !pendingNextRound.participants.includes(seat)) return;
     pendingNextRound.approvals.add(seat);
-    if (pendingNextRound.approvals.size === 4) completeNextRound();
+    if (pendingNextRound.approvals.size === pendingNextRound.required) completeNextRound();
     else nextRoundProgress();
     return;
   }
 
   if (message.type === 'NEXT_ROUND_CANCEL') {
-    if (!pendingNextRound || Number(message.proposalId) !== pendingNextRound.id) return;
+    if (!pendingNextRound || Number(message.proposalId) !== pendingNextRound.id || !pendingNextRound.participants.includes(seat)) return;
     cancelNextRound(seat, 'rejected');
     return;
   }
@@ -722,7 +733,7 @@ wss.on('connection', (ws) => {
     if (Number.isInteger(ws.seat) && players[ws.seat]?.ws === ws) {
       const seat = ws.seat;
       const player = players[seat];
-      if (pendingNextRound) cancelNextRound(seat, 'player_disconnected');
+      if (pendingNextRound?.participants.includes(seat)) cancelNextRound(seat, 'player_disconnected');
       const changed = releaseHeldForSeat(seat);
       players[seat] = null;
       broadcastTiles(changed);

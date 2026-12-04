@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { createTileFactory, tileQuaternion } from './tile-factory.js?v=0.0.5';
+import { createTileFactory, tileQuaternion } from './tile-factory.js?v=0.0.7';
 import { getMahjongWaits, isWinningHand } from './mahjong-wait.js?v=0.0.14';
+import { createTableChat } from './table-chat.js';
 import {
   TILE_W, TILE_H, TILE_D, TABLE_TOP, TABLE_LIMIT, HAND_DIST, HAND_GAP, SEAT_YAW,
   handPosition, handZoneHalfWidth, planTilePlacement, validTablePoint,
@@ -14,6 +15,7 @@ const DEFAULT_TABLE_COLOR = '#176B45';
 const DROP_PREVIEW_PREFERENCE = 'mahjongDropPreview';
 const DISCARD_HINT_PREFERENCE = 'mahjongDiscardHints';
 const PLAYER_INTERACTION_PREFERENCE = 'mahjongPlayerInteractions';
+const TABLE_CHAT_PREFERENCE = 'mahjongTableChat';
 const DICE_FACE_VALUES = [6, 1, 2, 5, 3, 4];
 const DICE_FACE_NORMALS = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, -1)];
 const DICE_UP = new THREE.Vector3(0, 1, 0);
@@ -54,6 +56,7 @@ const stylePanelContent = document.querySelector('#stylePanelContent');
 const dropPreviewToggle = document.querySelector('#dropPreviewToggle');
 const discardHintToggle = document.querySelector('#discardHintToggle');
 const playerInteractionToggle = document.querySelector('#playerInteractionToggle');
+const chatToggleSetting = document.querySelector('#chatToggleSetting');
 const dropPreviewNotice = document.querySelector('#dropPreviewNotice');
 const stylePanelToggle = document.querySelector('#stylePanelToggle');
 const ledgerScroll = document.querySelector('#ledgerScroll');
@@ -108,7 +111,29 @@ const SOCIAL_ITEMS = [
   { id: 'egg', icon: '🥚', label: '鸡蛋', impact: '💦', color: '#f0d27b' },
 ];
 const EMOJI_REACTIONS = ['😄', '😍', '😉', '😭', '🤔', '🙄', '🤮', '🥵', '☠️', '👍', '👎', '🤏'];
-const INTERACTIVE_UI_SELECTOR = 'button, input, select, textarea, label, a[href], [role="button"], [role="switch"], .style-panel-content:not([hidden]), .ledger-panel:not([hidden]), .wait-hint-panel:not([hidden]), .score-card, .avatar.interactive, .emoji-menu, .social-menu, .help-overlay:not([hidden]), .dialog-overlay:not([hidden])';
+const INTERACTIVE_UI_SELECTOR = 'button, input, select, textarea, label, a[href], [role="button"], [role="switch"], .style-panel-content:not([hidden]), .ledger-panel:not([hidden]), .wait-hint-panel:not([hidden]), .score-card, .avatar.interactive, .emoji-menu, .social-menu, .help-overlay:not([hidden]), .dialog-overlay:not([hidden]), .quick-chat-panel:not([hidden]), .live-chat-panel .chat-messages:not(:empty)';
+const chat = createTableChat({
+  scoreboard: scoreboardRoot,
+  effects: document.querySelector('#chatEffects'),
+  seatNames: SEAT_NAMES,
+  mySeat,
+  send,
+  onOpen: (quickBounds) => {
+    const overlapsQuickChat = (panel) => {
+      if (!panel || panel.hidden) return false;
+      const { left, right, top, bottom } = panel.getBoundingClientRect();
+      return left < quickBounds.right && right > quickBounds.left
+        && top < quickBounds.bottom && bottom > quickBounds.top;
+    };
+    if (overlapsQuickChat(stylePanelContent)) setStylePanelVisible(false);
+    if (overlapsQuickChat(ledgerPanel)) setLedgerVisible(false);
+    if (overlapsQuickChat(waitHintPanel)) setWaitHintVisible(false);
+    if (!overlapsQuickChat(scoreboardRoot.querySelector('.social-menu, .emoji-menu'))) return;
+    openSocialSeat = null;
+    openEmojiMenu = false;
+    renderScoreboards();
+  },
+});
 
 function makeCanvasTexture(draw, width = 512, height = 512) {
   const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height;
@@ -457,6 +482,7 @@ function initScene() {
   renderer.toneMappingExposure = 1.02;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.domElement.tabIndex = -1;
   app.appendChild(renderer.domElement);
 
   controls = new OrbitControls(camera, renderer.domElement);
@@ -501,6 +527,7 @@ function closeDialog() {
 }
 
 function openDialog({ title, message, confirmText = '确认', cancelText = '取消', showConfirm = true, showCancel = true, onConfirm = null, onCancel = null }) {
+  chat.dismissInteraction();
   dialogTitle.textContent = title;
   dialogMessage.textContent = message;
   dialogConfirm.textContent = confirmText;
@@ -521,6 +548,19 @@ function showNextRoundDialog(proposal) {
   const required = Number.isInteger(proposal.required) ? proposal.required : 4;
   const approved = proposal.approvals.includes(mySeat);
   const approvalText = `已确认 ${proposal.approvals.length}/${required} 位在线玩家`;
+  const { change, proposalId } = proposal;
+  const onCancel = () => send({ type: 'NEXT_ROUND_CANCEL', proposalId });
+  if (change) {
+    const reason = { joined: '加入牌桌', reconnected: '重新连接', left: '离开牌桌', disconnected: '断开连接' }[change.reason];
+    openDialog({
+      title: '在线玩家已变化',
+      message: `${SEAT_NAMES[change.seat]}位${change.name}已${reason}。本次申请暂停，原申请${approvalText}。\n建议取消本次申请，由当前在线玩家重新发起。`,
+      showConfirm: false,
+      cancelText: '取消本次申请',
+      onCancel,
+    });
+    return;
+  }
   if (mySeat === proposal.requesterSeat && required === 1 && !approved) {
     openDialog({
       title: '确认开始下一局？',
@@ -1013,6 +1053,8 @@ function renderScoreboards() {
   if (!playerInteractionsEnabled) { openSocialSeat = null; openEmojiMenu = false; }
   if (openSocialSeat !== null && (openSocialSeat === mySeat || !players[openSocialSeat]?.connected)) openSocialSeat = null;
   if (!players[mySeat]?.connected) openEmojiMenu = false;
+  const restoreChatFocus = document.activeElement === chat.quickToggle;
+  chat.setOnline(connected && !!players[mySeat]?.connected);
   scoreboardRoot.replaceChildren();
   const positions = ['bottom', 'left', 'top', 'right'];
   for (let seat = 0; seat < 4; seat++) {
@@ -1067,7 +1109,9 @@ function renderScoreboards() {
     totalRow.append(totalLabel, totalScore);
     scoreLines.append(currentRow, totalRow);
     info.append(dir, name, scoreLines);
-    card.append(avatarWrap, info);
+    if (seat === mySeat && player?.connected) card.append(chat.quickToggle);
+    card.append(avatarWrap);
+    card.append(info);
     if (seat === mySeat) {
       const edit = document.createElement('button'); edit.className = 'edit'; edit.textContent = '计分';
       edit.title = '修改自己的本局分数';
@@ -1078,6 +1122,8 @@ function renderScoreboards() {
     applyActionEffect(card, seat);
     applyScoreEffect(card, seat);
   }
+  if (restoreChatFocus) chat.quickToggle.focus({ preventScroll: true });
+  chat.repositionBubbles();
   updateRoundDisplay();
   renderLedger();
 }
@@ -1101,6 +1147,7 @@ function setScoreEditMode(mode) {
 }
 
 function openScoreEditor() {
+  chat.dismissInteraction();
   scoreEditCurrent.textContent = `当前本局分数：${formatScore(scores[mySeat])} · 仅能修改自己的方位计分板`;
   setScoreEditMode('delta');
   scoreEditOverlay.hidden = false;
@@ -1178,8 +1225,12 @@ function interactiveAtPointer() {
 }
 
 function send(message) {
-  if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
-  else showToast('服务器未连接');
+  if (ws?.readyState !== WebSocket.OPEN) {
+    showToast('服务器未连接');
+    return false;
+  }
+  ws.send(JSON.stringify(message));
+  return true;
 }
 
 function updateTilePose(tile, immediate = false) {
@@ -1354,6 +1405,10 @@ function connect() {
       if (playerInteractionsEnabled) animateSocialInteraction(message);
     } else if (message.type === 'EMOJI_REACTION') {
       if (playerInteractionsEnabled) animateEmojiReaction(message);
+    } else if (message.type === 'CHAT_QUICK') {
+      chat.showQuick(message);
+    } else if (message.type === 'CHAT_TEXT') {
+      chat.addText(message);
     } else if (message.type === 'PLAYER_OFFLINE') {
       showCenterNotice(`${SEAT_NAMES[message.seat]}位${message.name}已离线`);
     } else if (message.type === 'NOTICE') {
@@ -1362,11 +1417,13 @@ function connect() {
       location.href = '/';
     } else if (message.type === 'NEXT_ROUND_PROGRESS') {
       closeScoreEditor();
-      showNextRoundDialog({ proposalId: message.proposalId, requesterSeat: message.requesterSeat, requesterName: message.requesterName, approvals: message.approvals || [], required: message.required });
+      showNextRoundDialog({ proposalId: message.proposalId, requesterSeat: message.requesterSeat, requesterName: message.requesterName, approvals: message.approvals || [], required: message.required, change: message.change });
     } else if (message.type === 'NEXT_ROUND_CANCELLED') {
-      closeScoreEditor(); activeNextRoundProposal = null; closeDialog();
-      if (message.reason === 'rejected') showCenterNotice(message.seat === mySeat ? '你取消了下一局申请' : `${SEAT_NAMES[message.seat]}位${message.name}拒绝了下一局申请`);
-      else if (message.reason === 'player_left' || message.reason === 'player_disconnected') showCenterNotice('玩家离线，下一局申请已取消');
+      if (activeNextRoundProposal?.proposalId !== message.proposalId) return;
+      activeNextRoundProposal = null; closeDialog();
+      if (message.reason === 'rejected') showCenterNotice(`${SEAT_NAMES[message.seat]}位${message.name}拒绝了下一局申请`);
+      else if (message.reason === 'withdrawn') showCenterNotice('下一局申请已撤回');
+      else if (message.reason === 'membership_changed') showCenterNotice('下一局申请已取消，可重新发起');
     } else if (message.type === 'NEXT_ROUND_DONE') {
       clearDropPreview();
       closeScoreEditor(); activeNextRoundProposal = null; closeDialog();
@@ -1404,6 +1461,11 @@ function connect() {
   });
   ws.addEventListener('close', () => {
     connected = false; clearDropPreview(); updateCursorAndHover();
+    chat.setOnline(false);
+    if (activeNextRoundProposal) {
+      activeNextRoundProposal = null;
+      closeDialog();
+    }
     setStatus('连接断开 · 请刷新页面', false);
   });
   ws.addEventListener('error', () => setStatus('网络连接错误', false));
@@ -1725,6 +1787,7 @@ function onPointerDown(event) {
   const hit = tileAtPointer();
   const canvas = renderer.domElement;
   if (event.button === 0) {
+    if (pointerInside) canvas.focus({ preventScroll: true });
     const interaction = interactiveAtPointer();
     if (interaction && !hit) {
       event.preventDefault(); event.stopImmediatePropagation();
@@ -1785,7 +1848,7 @@ function onKeyDown(event) {
 }
 
 function onRightPointerDown(event) {
-  if (event.button !== 2) return;
+  if (event.button !== 2 || chat.contains(event.target)) return;
   const tileIds = [...new Set([...heldIds, ...pendingGrabIds])];
   if (!tileIds.length) return;
   event.preventDefault();
@@ -1803,7 +1866,7 @@ function bindInteraction() {
   window.addEventListener('blur', () => { pointerPositionKnown = false; });
   document.addEventListener('pointerdown', (event) => {
     const target = event.target;
-    if ((openSocialSeat !== null || openEmojiMenu) && !target.closest?.('.social-menu') && !target.closest?.('.emoji-menu') && !target.closest?.('.avatar.interactive')) {
+    if ((openSocialSeat !== null || openEmojiMenu) && !chat.contains(target) && !target.closest?.('.social-menu') && !target.closest?.('.emoji-menu') && !target.closest?.('.avatar.interactive')) {
       openSocialSeat = null; openEmojiMenu = false;
       renderScoreboards();
     }
@@ -1815,7 +1878,7 @@ function bindInteraction() {
     setHover(null);
     clearDropPreview();
   });
-  window.addEventListener('contextmenu', (event) => event.preventDefault());
+  window.addEventListener('contextmenu', (event) => { if (!chat.contains(event.target)) event.preventDefault(); });
   window.addEventListener('keydown', onKeyDown);
 }
 
@@ -1862,10 +1925,15 @@ function resetMainView() {
   showToast('已切回主视角', 800);
 }
 
+function setStylePanelVisible(visible) {
+  stylePanelContent.hidden = !visible;
+  stylePanelToggle.setAttribute('aria-expanded', String(visible));
+}
+
 function bindButtons() {
   helpToggle.addEventListener('click', () => {
-    stylePanelContent.hidden = true;
-    stylePanelToggle.setAttribute('aria-expanded', 'false');
+    chat.dismissInteraction();
+    setStylePanelVisible(false);
     helpOverlay.hidden = false;
     helpConfirm.focus();
   });
@@ -1894,11 +1962,7 @@ function bindButtons() {
     }
     updateDiscardHintMarkers(getOwnStandingHandTiles());
   });
-  stylePanelToggle.addEventListener('click', () => {
-    const open = stylePanelContent.hidden;
-    stylePanelContent.hidden = !open;
-    stylePanelToggle.setAttribute('aria-expanded', String(open));
-  });
+  stylePanelToggle.addEventListener('click', () => setStylePanelVisible(stylePanelContent.hidden));
   try {
     dropPreviewToggle.checked = localStorage.getItem(DROP_PREVIEW_PREFERENCE) !== 'off';
     discardHintToggle.checked = localStorage.getItem(DISCARD_HINT_PREFERENCE) !== 'off';
@@ -1926,6 +1990,20 @@ function bindButtons() {
       scoreboardRoot.querySelectorAll('.avatar.social-hit').forEach((avatar) => avatar.classList.remove('social-hit'));
     }
     renderScoreboards();
+  });
+  try {
+    chatToggleSetting.checked = localStorage.getItem(TABLE_CHAT_PREFERENCE) !== 'off';
+  } catch {
+    chatToggleSetting.checked = true;
+  }
+  chat.setEnabled(chatToggleSetting.checked);
+  chatToggleSetting.addEventListener('change', () => {
+    chat.setEnabled(chatToggleSetting.checked);
+    try {
+      localStorage.setItem(TABLE_CHAT_PREFERENCE, chatToggleSetting.checked ? 'on' : 'off');
+    } catch {
+      // The setting still applies to this page when browser storage is unavailable.
+    }
   });
   dropPreviewToggle.addEventListener('change', () => {
     try {

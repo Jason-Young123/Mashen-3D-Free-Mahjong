@@ -4,6 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
+import { CHAT_TEXT_LIMIT, QUICK_CHAT_PHRASES } from './public/src/table-chat.js';
 
 import {
   TILE_W, TILE_H, TILE_D, TABLE_TOP, SEAT_YAW,
@@ -187,22 +188,36 @@ function broadcastPlayers() {
   broadcast({ type: 'PLAYERS', players: seatPlayers() }, (ws) => Number.isInteger(ws.seat));
 }
 
-function cancelNextRound(seat = null, reason = 'cancelled') {
+function isSeated(ws) {
+  return players[ws.seat]?.ws === ws;
+}
+
+function cancelNextRound(seat, reason) {
   if (!pendingNextRound) return;
-  const proposal = pendingNextRound;
+  const { id } = pendingNextRound;
   pendingNextRound = null;
-  const player = Number.isInteger(seat) ? players[seat] : null;
-  broadcast({ type: 'NEXT_ROUND_CANCELLED', proposalId: proposal.id, seat, name: player?.name || proposal.names?.[seat] || '玩家', reason });
+  broadcast({ type: 'NEXT_ROUND_CANCELLED', proposalId: id, seat, name: players[seat].name, reason }, isSeated);
 }
 
 function nextRoundProgress() {
+  const { id, requesterSeat, requesterName, approvals, members, change } = pendingNextRound;
+  broadcast({ type: 'NEXT_ROUND_PROGRESS', proposalId: id, requesterSeat, requesterName, approvals: [...approvals], required: members.size, change }, isSeated);
+}
+
+function noteNextRoundPlayerChange(player, reason) {
   if (!pendingNextRound) return;
-  const proposal = pendingNextRound;
-  broadcast({ type: 'NEXT_ROUND_PROGRESS', proposalId: proposal.id, requesterSeat: proposal.requesterSeat, requesterName: proposal.requesterName, approvals: [...proposal.approvals], required: proposal.required }, (ws) => proposal.participants.includes(ws.seat));
+  if (!players.some((member) => member?.ws.readyState === WebSocket.OPEN)) {
+    pendingNextRound = null;
+    return;
+  }
+  pendingNextRound.change = { seat: player.seat, name: player.name, reason };
+  nextRoundProgress();
 }
 
 function completeNextRound() {
-  if (!pendingNextRound || pendingNextRound.approvals.size !== pendingNextRound.required) return;
+  const { members } = pendingNextRound;
+  // A socket may start closing before its close event updates the proposal.
+  if ([...members.values()].some((ws) => !isSeated(ws) || ws.readyState !== WebSocket.OPEN)) return;
   const completedScores = [...scores];
   const previousTotals = roundHistory.length ? [...roundHistory[roundHistory.length - 1].totals] : [0, 0, 0, 0];
   const totals = previousTotals.map((total, seat) => total + completedScores[seat]);
@@ -210,7 +225,7 @@ function completeNextRound() {
   roundNumber++;
   pendingNextRound = null;
   createInitialTable();
-  broadcast({ type: 'NEXT_ROUND_DONE', roundNumber, roundHistory, scores });
+  broadcast({ type: 'NEXT_ROUND_DONE', roundNumber, roundHistory, scores }, isSeated);
   broadcastTableState();
 }
 
@@ -342,6 +357,7 @@ function handleMessage(ws, message) {
     if (!Number.isInteger(seat) || seat < 0 || seat > 3) return send(ws, { type: 'ERROR', message: '无效座位' });
     const sessionId = String(message.sessionId || '').slice(0, 80);
     if (!sessionId) return send(ws, { type: 'ERROR', message: '缺少本次浏览器会话标识，请返回大厅重新进入' });
+    if (isSeated(ws) && ws.seat !== seat) return send(ws, { type: 'ERROR', message: '请先离开当前座位' });
     const current = players[seat];
     if (current && current.ws !== ws && current.sessionId !== sessionId) {
       send(ws, { type: 'ERROR', message: `${SEATS[seat]}位已被占用` });
@@ -365,54 +381,58 @@ function handleMessage(ws, message) {
     send(ws, { type: 'JOIN_OK', seat, snapshot: tableSnapshot(seat) });
     broadcastPlayers();
     broadcastLobby();
+    if (current?.ws !== ws) noteNextRoundPlayerChange(players[seat], current ? 'reconnected' : 'joined');
     return;
   }
 
   const seat = ws.seat;
-  if (!Number.isInteger(seat) || !players[seat] || players[seat].ws !== ws) return;
+  if (!isSeated(ws)) return;
 
   if (message.type === 'LEAVE') {
     const player = players[seat];
-    if (pendingNextRound?.participants.includes(seat)) cancelNextRound(seat, 'player_left');
     const changed = releaseHeldForSeat(seat);
     players[seat] = null;
+    ws.seat = null;
     broadcastTiles(changed);
     broadcast({ type: 'PLAYER_OFFLINE', seat, name: player.name });
     broadcastPlayers();
     broadcastLobby();
+    noteNextRoundPlayerChange(player, 'left');
     send(ws, { type: 'LEAVE_OK' });
     return;
   }
 
   if (message.type === 'NEXT_ROUND_REQUEST') {
     if (pendingNextRound) return send(ws, { type: 'NOTICE', message: '已有下一局申请正在等待确认' });
-    const participants = players.flatMap((player, playerSeat) => player && player.ws.readyState === WebSocket.OPEN ? [playerSeat] : []);
-    if (!participants.includes(seat)) return;
-    const required = participants.length;
+    const online = players.filter((player) => player?.ws.readyState === WebSocket.OPEN);
+    const members = new Map(online.map((player) => [player.seat, player.ws]));
+    if (!members.has(seat)) return;
     pendingNextRound = {
       id: ++nextRoundProposalId,
       requesterSeat: seat,
       requesterName: players[seat].name,
-      names: players.map((player) => player?.name || '玩家'),
-      participants,
-      required,
-      approvals: new Set(required === 1 ? [] : [seat]),
+      members,
+      approvals: new Set(members.size === 1 ? [] : [seat]),
+      change: null,
     };
     nextRoundProgress();
     return;
   }
 
   if (message.type === 'NEXT_ROUND_CONFIRM') {
-    if (!pendingNextRound || Number(message.proposalId) !== pendingNextRound.id || !pendingNextRound.participants.includes(seat)) return;
+    if (!pendingNextRound || Number(message.proposalId) !== pendingNextRound.id) return;
+    if (pendingNextRound.change || pendingNextRound.members.get(seat) !== ws) return;
     pendingNextRound.approvals.add(seat);
-    if (pendingNextRound.approvals.size === pendingNextRound.required) completeNextRound();
+    if (pendingNextRound.approvals.size === pendingNextRound.members.size) completeNextRound();
     else nextRoundProgress();
     return;
   }
 
   if (message.type === 'NEXT_ROUND_CANCEL') {
-    if (!pendingNextRound || Number(message.proposalId) !== pendingNextRound.id || !pendingNextRound.participants.includes(seat)) return;
-    cancelNextRound(seat, 'rejected');
+    if (!pendingNextRound || Number(message.proposalId) !== pendingNextRound.id) return;
+    const { change, requesterSeat, members } = pendingNextRound;
+    if (!change && members.get(seat) !== ws) return;
+    cancelNextRound(seat, change ? 'membership_changed' : seat === requesterSeat ? 'withdrawn' : 'rejected');
     return;
   }
 
@@ -660,6 +680,21 @@ function handleMessage(ws, message) {
     broadcast({ type: 'EMOJI_REACTION', id: ++emojiReactionId, seat, emoji, createdAt: now }, (client) => Number.isInteger(client.seat));
     return;
   }
+  if (message.type === 'CHAT_QUICK' || message.type === 'CHAT_TEXT') {
+    const quick = message.type === 'CHAT_QUICK';
+    const value = quick ? message.phrase : message.text;
+    if (typeof value !== 'string') return;
+    const text = value.trim();
+    if (!text || text.length > CHAT_TEXT_LIMIT || (quick && !QUICK_CHAT_PHRASES.includes(text))) return;
+
+    const now = Date.now();
+    ws.chatMessageTimes = (ws.chatMessageTimes || []).filter((time) => now - time < 5000);
+    if (ws.chatMessageTimes.length >= 5) return send(ws, { type: 'NOTICE', message: '聊天发送太频繁，请稍后再试' });
+    ws.chatMessageTimes.push(now);
+    const content = quick ? { phrase: text } : { text, name: players[seat].name, createdAt: now };
+    broadcast({ type: message.type, seat, ...content }, isSeated);
+    return;
+  }
 
 }
 
@@ -717,6 +752,7 @@ server.on('upgrade', (req, socket, head) => {
 wss.on('connection', (ws) => {
   clients.add(ws);
   ws.on('error', () => {});
+  ws.on('pong', () => { ws.awaitingPong = false; });
   ws.messageTimes = [];
   send(ws, { type: 'LOBBY_STATE', seats: seatPlayers(), avatars: AVATARS });
   ws.on('message', (raw) => {
@@ -730,19 +766,31 @@ wss.on('connection', (ws) => {
   });
   ws.on('close', () => {
     clients.delete(ws);
-    if (Number.isInteger(ws.seat) && players[ws.seat]?.ws === ws) {
+    if (isSeated(ws)) {
       const seat = ws.seat;
       const player = players[seat];
-      if (pendingNextRound?.participants.includes(seat)) cancelNextRound(seat, 'player_disconnected');
       const changed = releaseHeldForSeat(seat);
       players[seat] = null;
       broadcastTiles(changed);
       broadcast({ type: 'PLAYER_OFFLINE', seat, name: player.name });
       broadcastPlayers();
       broadcastLobby();
+      noteNextRoundPlayerChange(player, 'disconnected');
     }
   });
 });
+
+const heartbeat = setInterval(() => {
+  for (const ws of clients) {
+    if (ws.readyState !== WebSocket.OPEN) continue;
+    if (ws.awaitingPong) ws.terminate();
+    else {
+      ws.awaitingPong = true;
+      ws.ping();
+    }
+  }
+}, 15_000).unref();
+server.once('close', () => clearInterval(heartbeat));
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log('麻神 · 3D Free Mahjong 已启动');

@@ -20,7 +20,8 @@
 - **独立玩家视角**：每个玩家拥有自己的摄像机视角、方位标识和本地视觉风格设置。
 - **可调桌面风格**：支持背景明暗、牌桌颜色与明暗、牌背颜色和牌面明暗调整；这些视觉设置仅影响当前玩家视角。
 - **玩家与计分板**：支持头像选择及占用校验、本局分数和累计总分、增量修改和直接设定，以及分数变化提示。
-- **对局管理**：所有在线玩家确认后即可开始下一局；单人在线时需二次确认，并支持对局数显示、历史流水和累计分数。
+- **对局管理**：所有在线玩家确认后即可开始下一局；单人在线时需二次确认。投票期间在线玩家变化时，申请会暂停，并提示取消后重新发起。支持对局数显示、历史流水和累计分数。
+- **牌桌聊天**：点自己头像左侧的图标发送快捷短句，菜单随即收起。短句在发送者头像旁显示约 3 秒。“实时聊天”位于左上角 Logo 旁，默认展开，点标题可收起。每条实时消息显示发送时间，收起时收到新消息会亮红点。“我的设置 → 牌桌聊天”可独立开关。
 - **桌面交互**：支持中央骰子槽同步投骰、庄家方位标、吃/碰/杠/胡动作提示、离线通知和危险操作确认。
 - **轻量运行**：基于 Node.js、WebSocket 和 Three.js，无需数据库即可进行四人本机或局域网测试。
 
@@ -113,7 +114,8 @@ This project was refactored around free-form interaction with mahjong tiles. Pla
 - **Independent player viewpoints**, including seat-relative cameras, seat markers, and local visual preferences.
 - **Adjustable table appearance**: background brightness, table color and brightness, tile-back color, and tile-face brightness. Visual preferences are local to each player's view.
 - **Player profiles and scoreboards**: selectable avatars with occupancy checks, round scores, cumulative scores, score increments or direct value setting, and score-change feedback.
-- **Round management**: unanimous confirmation for the next round, round counter, round history, and cumulative totals.
+- **Round management**: the players online when a next-round request is made must all approve it. Solo players get a confirmation prompt. If the online roster changes, voting pauses so players can cancel and start a new request. Includes the round counter, round history, and cumulative totals.
+- **Table chat**: use the icon to the left of your avatar for quick messages. Sending one closes the menu and shows a bubble beside your avatar for about three seconds. Live Chat stays open below the logo by default and can be collapsed using its label. Live messages show their send time, and incoming messages light a red dot while the panel is collapsed. Table chat has its own toggle in My Settings.
 - **Table interactions**: synchronized dice rolling, dealer marker, chi/peng/gang/hu action notifications, offline notices, and confirmation dialogs for risky actions.
 - **Lightweight setup** for local or LAN play without a database.
 

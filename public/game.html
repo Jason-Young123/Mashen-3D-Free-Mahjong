@@ -37,10 +37,10 @@
 .style-panel input[type=range]{width:100%;accent-color:#d7ad62;min-width:0}
 .appearance-controls label span{text-align:right;font-variant-numeric:tabular-nums;color:#e8c783}
 .ledger-toggle{position:fixed;z-index:15;right:20px;top:68px;bottom:auto}
-.ledger-panel{position:fixed;z-index:14;right:20px;top:110px;bottom:auto;width:min(394px,calc(100vw - 40px));max-height:25vh;border:1px solid #d7ad6265;border-radius:12px;background:rgba(24,19,14,.94);backdrop-filter:blur(14px);box-shadow:0 12px 36px #0008;overflow:hidden}
+.ledger-panel{position:fixed;z-index:14;right:20px;top:110px;bottom:auto;width:min(420px,calc(100vw - 40px));max-height:25vh;border:1px solid #d7ad6265;border-radius:12px;background:rgba(24,19,14,.94);backdrop-filter:blur(14px);box-shadow:0 12px 36px #0008;overflow:hidden}
 .ledger-heading{display:flex;justify-content:space-between;align-items:center;padding:6px 10px;border-bottom:1px solid #d7ad6235;color:#f0d59e}.ledger-heading strong{font-size:13.75px}.ledger-heading span{font-size:11.5px;color:#b8a78c}
 .ledger-scroll{max-height:calc(25vh - 34px);overflow:auto;overscroll-behavior:contain}
-.ledger-table{width:100%;max-width:100%;border-collapse:collapse;table-layout:fixed;font-size:12.5px;font-variant-numeric:tabular-nums}.ledger-table th,.ledger-table td{padding:4px 4px;text-align:center;border-bottom:1px solid #d7ad6222;color:#e8dcc5}.ledger-table thead th{position:sticky;top:0;z-index:1;background:#30251a;color:#d9bd83;font-weight:800;padding:5px 4px}.ledger-table th:first-child,.ledger-table td:first-child{width:72px}.ledger-table th:not(:first-child),.ledger-table td:not(:first-child){width:80px}.ledger-table .my-seat{background:rgba(215,173,98,.12);color:#ffe2a0}.ledger-table tbody tr.current-round{background:rgba(63,137,91,.2);box-shadow:inset 3px 0 #70c895}.ledger-table tbody tr.current-round td{color:#fff0c9}.ledger-table .round-label{font-weight:800;color:#e8c783}.ledger-cell-score{font-size:12.5px;font-weight:800}.ledger-table tfoot tr.total-row{background:rgba(215,173,98,.13);border-top:1px solid #d7ad6270}.ledger-table tfoot td{font-weight:900;color:#f5dfaa;border-bottom:0;padding:5px 4px}.ledger-table tfoot td:first-child{color:#e8c783}
+.ledger-table{width:100%;min-width:264px;border-collapse:separate;border-spacing:0;table-layout:fixed;font-size:12.5px;font-variant-numeric:tabular-nums}.ledger-table th,.ledger-table td{padding:4px 4px;text-align:center;overflow-wrap:anywhere;border-bottom:1px solid #d7ad6222;color:#e8dcc5}.ledger-table thead th{position:sticky;top:0;z-index:1;background:#30251a;color:#d9bd83;font-weight:800;padding:5px 4px}.ledger-table th:first-child{width:20%}.ledger-table .my-seat{background:rgba(215,173,98,.12);color:#ffe2a0}.ledger-table thead th.my-seat{background:#4a3824}.ledger-table tbody tr.current-round{background:rgba(63,137,91,.2);box-shadow:inset 3px 0 #70c895}.ledger-table tbody tr.current-round td{color:#fff0c9}.ledger-table .round-label{font-weight:800;color:#e8c783}.ledger-cell-score{font-weight:800}.ledger-table tfoot tr.total-row{background:rgba(215,173,98,.13);border-top:1px solid #d7ad6270}.ledger-table tfoot td{font-weight:900;color:#f5dfaa;border-bottom:0;padding:5px 4px}.ledger-table tfoot td:first-child{color:#e8c783}
 .center-notice{position:fixed;z-index:45;left:50%;top:50%;transform:translate(-50%,-42%);max-width:min(88vw,680px);padding:15px 26px;border:1px solid #e0bc70;border-radius:12px;background:rgba(20,16,12,.94);box-shadow:0 12px 40px #0009;color:#ffe6b0;font-size:18px;font-weight:800;letter-spacing:.04em;text-align:center;opacity:0;pointer-events:none;transition:opacity .35s,transform .35s}
 .center-notice.show{opacity:1;transform:translate(-50%,-50%)}
 .dialog-overlay{position:fixed;z-index:60;inset:0;display:grid;place-items:center;padding:20px;background:rgba(0,0,0,.62);backdrop-filter:blur(5px)}.dialog-overlay[hidden],.ledger-panel[hidden]{display:none}
@@ -49,9 +49,10 @@
 .help-overlay{position:fixed;z-index:65;inset:0;display:grid;place-items:center;padding:18px;background:rgba(0,0,0,.66);backdrop-filter:blur(5px)}.help-overlay[hidden]{display:none}.help-card{width:min(520px,94vw);max-height:min(82vh,760px);overflow:auto;padding:23px 24px 19px;border:1px solid #d7ad6280;border-radius:16px;background:linear-gradient(145deg,#302419,#17120d);box-shadow:0 22px 70px #000b;color:#f4ead8}.help-card .dialog-mark{margin-bottom:10px}.help-card h2{margin:0;text-align:center;font-size:18px;color:#f2d59b}.help-subtitle{margin:6px 0 17px;text-align:center;color:#cdbb98;font-size:12px}.help-section{margin-top:13px}.help-section h3{margin:0 0 7px;padding-bottom:6px;border-bottom:1px solid #d7ad6235;color:#e8c783;font-size:13px}.help-list{display:grid;gap:6px;margin:0;padding:0;list-style:none}.help-list li{display:grid;grid-template-columns:minmax(112px, auto) 1fr;align-items:center;gap:12px;padding:4px 2px;color:#d9c9ad;font-size:12px;line-height:1.5}.help-list kbd{display:inline-block;justify-self:start;padding:2px 7px;border:1px solid #d7ad6260;border-radius:5px;background:#ffffff0b;color:#ffe5ac;font:600 11px "Microsoft YaHei","PingFang SC",serif;white-space:nowrap}.help-card .dialog-actions{margin-top:18px}.help-card .dialog-confirm{min-width:120px}
 
 .score-edit-card .score-mode-switch{display:flex;gap:8px;margin:17px 0 14px}.score-mode-switch button{flex:1;border:1px solid #d7ad6250;border-radius:7px;padding:8px;background:#ffffff08;color:#cdbb98;font-size:12px;cursor:pointer}.score-mode-switch button.active{border-color:#d7ad62;background:#d7ad6228;color:#ffe7b4}.score-input-row{display:flex;align-items:center;gap:10px;text-align:left;color:#cdbb98;font-size:12px}.score-input-row input{width:120px;margin-left:auto;padding:9px 10px;border:1px solid #d7ad6250;border-radius:7px;background:#ffffff0b;color:#f4ead8;text-align:center;font:700 16px "Microsoft YaHei","PingFang SC",serif;outline:none}.score-edit-preview{min-height:22px;margin-top:12px!important;color:#e8c783!important;font-weight:700}.score-edit-card .dialog-actions button:disabled{opacity:.35;cursor:not-allowed}
-@media(max-width:720px){.hand-tools{right:8px;bottom:116px;gap:6px}.hand-tool-btn{padding:8px 10px;font-size:11px}.wait-hint-btn{width:34px;height:34px;padding:0}.wait-hint-panel{width:min(320px,calc(100vw - 16px));max-height:34vh}.wait-hint-content{grid-template-columns:repeat(6,minmax(0,1fr));max-height:calc(34vh - 32px);gap:7px 3px}.wait-hint-tile{width:31.25px;height:46.25px}.wait-hint-remaining{font-size:11.25px}.round-status{top:90px;left:8px}.bottom-utility-buttons{left:8px;bottom:8px;gap:6px}.utility-icon-btn,.style-panel-toggle,.ledger-toggle{width:34px;height:34px;min-width:34px;min-height:34px}.style-panel-content{width:min(230px,calc(100vw - 16px))}.style-panel label{grid-template-columns:58px 1fr 30px;gap:5px}.ledger-toggle{right:8px;top:52px;bottom:auto}.ledger-panel{right:8px;top:94px;bottom:auto;width:min(380px,calc(100vw - 16px));max-height:25vh}.ledger-scroll{max-height:calc(25vh - 34px)}.ledger-table th,.ledger-table td{padding:4px 2px;font-size:11.25px}.ledger-table{width:100%}.ledger-table th:first-child,.ledger-table td:first-child{width:58px}.ledger-table th:not(:first-child),.ledger-table td:not(:first-child){width:80px}.center-notice{font-size:14px;padding:12px 16px}.dialog-card{padding:20px 17px}.dialog-actions button{min-width:95px}.help-card{padding:19px 16px 16px}.help-list li{grid-template-columns:104px 1fr;gap:8px;font-size:11px}}
+@media(max-width:720px){.hand-tools{right:8px;bottom:116px;gap:6px}.hand-tool-btn{padding:8px 10px;font-size:11px}.wait-hint-btn{width:34px;height:34px;padding:0}.wait-hint-panel{width:min(320px,calc(100vw - 16px));max-height:34vh}.wait-hint-content{grid-template-columns:repeat(6,minmax(0,1fr));max-height:calc(34vh - 32px);gap:7px 3px}.wait-hint-tile{width:31.25px;height:46.25px}.wait-hint-remaining{font-size:11.25px}.round-status{top:90px;left:8px}.bottom-utility-buttons{left:8px;bottom:8px;gap:6px}.utility-icon-btn,.style-panel-toggle,.ledger-toggle{width:34px;height:34px;min-width:34px;min-height:34px}.style-panel-content{width:min(230px,calc(100vw - 16px))}.style-panel label{grid-template-columns:58px 1fr 30px;gap:5px}.ledger-toggle{right:8px;top:52px;bottom:auto}.ledger-panel{right:8px;top:94px;bottom:auto;width:min(400px,calc(100vw - 16px));max-height:25vh}.ledger-table th,.ledger-table td{padding:4px 2px;font-size:11.25px}.center-notice{font-size:14px;padding:12px 16px}.dialog-card{padding:20px 17px}.dialog-actions button{min-width:95px}.help-card{padding:19px 16px 16px}.help-list li{grid-template-columns:104px 1fr;gap:8px;font-size:11px}}
 
 </style>
+<link rel="stylesheet" href="/chat.css?v=0.0.4">
 <script type="importmap">
 {"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}
 </script>
@@ -59,7 +60,13 @@
 <body>
 <div id="app"></div>
 <div class="topbar">
-  <div class="brand">麻神<small>· 3D FREE MAHJONG</small></div>
+  <div class="brand-tools">
+    <div class="brand">麻神<small>· 3D FREE MAHJONG</small></div>
+    <button type="button" class="live-chat-toggle" id="liveChatToggle" aria-controls="liveChatPanel" aria-expanded="true" hidden>
+      实时聊天 <span aria-hidden="true">▾</span>
+      <span class="live-chat-unread" id="liveChatUnread" aria-hidden="true" hidden></span>
+    </button>
+  </div>
   <div class="top-actions">
     <button id="shuffleBtn" title="申请开始下一局，所有在线玩家确认后开始">下一局</button>
     <button id="mainViewBtn" title="恢复当前座位的默认视角">主视角</button>
@@ -70,7 +77,22 @@
 <div class="status" id="status">连接中…</div>
 <div class="round-status" id="roundStatus">对局数：1</div>
 <div id="scoreboards"></div>
+<button type="button" class="quick-chat-toggle" id="quickChatToggle" title="快捷聊天" aria-label="快捷聊天" aria-controls="quickChatPanel" aria-expanded="false" hidden>
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-5 4v-4a2 2 0 0 1-1-2V6a2 2 0 0 1 2-2Z"/><path d="M7 9h10M7 13h6"/></svg>
+</button>
+<section class="quick-chat-panel" id="quickChatPanel" aria-label="快捷聊天" hidden></section>
+<section class="live-chat-panel" id="liveChatPanel" aria-label="实时聊天" hidden>
+  <form class="chat-form" id="chatForm">
+    <input id="chatInput" type="text" aria-label="聊天消息" placeholder="输入消息" autocomplete="off" enterkeyhint="send">
+    <button type="submit" id="chatSend" disabled>发送</button>
+  </form>
+  <div class="chat-log">
+    <p class="chat-empty" id="chatEmpty">还没有聊天消息</p>
+    <ol class="chat-messages" id="chatMessages" aria-label="聊天记录" aria-live="polite" aria-relevant="additions"></ol>
+  </div>
+</section>
 <div class="social-effects" id="socialEffects" aria-hidden="true"></div>
+<div class="social-effects" id="chatEffects" aria-hidden="true"></div>
 <div class="bottom-utility-buttons" role="group" aria-label="辅助功能">
   <button type="button" class="utility-icon-btn help-toggle" id="helpToggle" title="操作说明" aria-label="操作说明" aria-haspopup="dialog" aria-controls="helpOverlay">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.6 9a2.5 2.5 0 1 1 4.2 1.8c-1.1 1-1.8 1.3-1.8 2.7M12 17.2h.01"/></svg>
@@ -93,6 +115,10 @@
       <label class="setting-toggle">
         <strong id="playerInteractionLabel">玩家互动</strong>
         <input type="checkbox" role="switch" id="playerInteractionToggle" aria-labelledby="playerInteractionLabel" checked>
+      </label>
+      <label class="setting-toggle">
+        <strong id="chatToggleLabel">牌桌聊天</strong>
+        <input type="checkbox" role="switch" id="chatToggleSetting" aria-labelledby="chatToggleLabel" checked>
       </label>
     </section>
     <section class="appearance-controls" aria-labelledby="personalSettingsTitle">
@@ -147,6 +173,8 @@
         <li><kbd>中央方位标</kbd><span>切换 / 取消庄家标记</span></li>
         <li><kbd>中央骰子槽</kbd><span>投掷骰子</span></li>
         <li><kbd>玩家头像</kbd><span>点击自己的头像发送表情；点击其他玩家头像进行互动</span></li>
+        <li><kbd>头像左侧图标</kbd><span>选择快捷短句，发送后菜单自动收起</span></li>
+        <li><kbd>实时聊天</kbd><span>展开或收起聊天记录。收起时收到新消息会显示红点</span></li>
         <li><kbd>吃 / 碰 / 杠 / 胡</kbd><span>点击对应动作按钮，向其他玩家展示你的动作提示</span></li>
       </ul>
     </section>
@@ -182,6 +210,6 @@
 </div>
 <div class="toast" id="toast"></div>
 <div class="loader" id="loader">正在构建 3D 麻将桌…</div>
-<script type="module" src="/src/free-main.js?v=0.0.22"></script>
+<script type="module" src="/src/free-main.js?v=0.0.27"></script>
 </body>
 </html>

@@ -1,7 +1,8 @@
+import { createSkillUI } from '../assets/skills/ui.js';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { createTileFactory, tileQuaternion } from './tile-factory.js?v=0.0.7';
+import { createTileFactory, tileQuaternion } from './tile-factory.js?v=0.5.4';
 import { getMahjongWaits, isWinningHand } from './mahjong-wait.js?v=0.0.14';
 import { createTableChat } from './table-chat.js';
 import {
@@ -76,6 +77,7 @@ const scoreEditCancel = document.querySelector('#scoreEditCancel');
 let scoreEditMode = 'delta';
 const actionButtons = document.querySelectorAll('.action-btn');
 
+let skillUI;
 let scene, camera, renderer, controls, tileFactory;
 let tableGroup, tileGroup, cursorDot, cursorMaterial, feltMaterial, feltTexture;
 let handGuideMaterial = null, handGuideLines = [[], [], [], []], handGuideCounts = [-1, -1, -1, -1];
@@ -111,7 +113,7 @@ const SOCIAL_ITEMS = [
   { id: 'egg', icon: '🥚', label: '鸡蛋', impact: '💦', color: '#f0d27b' },
 ];
 const EMOJI_REACTIONS = ['😄', '😍', '😉', '😭', '🤔', '🙄', '🤮', '🥵', '☠️', '👍', '👎', '🤏'];
-const INTERACTIVE_UI_SELECTOR = 'button, input, select, textarea, label, a[href], [role="button"], [role="switch"], .style-panel-content:not([hidden]), .ledger-panel:not([hidden]), .wait-hint-panel:not([hidden]), .score-card, .avatar.interactive, .emoji-menu, .social-menu, .help-overlay:not([hidden]), .dialog-overlay:not([hidden]), .quick-chat-panel:not([hidden]), .live-chat-panel .chat-messages:not(:empty)';
+const INTERACTIVE_UI_SELECTOR = '.strategyBox, .watchPanel, .orangePanel, .privateAnswer, .wheelStage, #inkLayer.drawing, .skillHud, .cardDetail, button, input, select, textarea, label, a[href], [role="button"], [role="switch"], .style-panel-content:not([hidden]), .ledger-panel:not([hidden]), .wait-hint-panel:not([hidden]), .score-card, .avatar.interactive, .emoji-menu, .social-menu, .help-overlay:not([hidden]), .dialog-overlay:not([hidden]), .quick-chat-panel:not([hidden]), .live-chat-panel .chat-messages:not(:empty)';
 const chat = createTableChat({
   scoreboard: scoreboardRoot,
   effects: document.querySelector('#chatEffects'),
@@ -1123,6 +1125,7 @@ function renderScoreboards() {
     applyScoreEffect(card, seat);
   }
   if (restoreChatFocus) chat.quickToggle.focus({ preventScroll: true });
+  skillUI?.decorate();
   chat.repositionBubbles();
   updateRoundDisplay();
   renderLedger();
@@ -1212,7 +1215,7 @@ function showPlayerAction(seat, action) {
 }
 
 function handleInteractiveClick(interaction) {
-  if (!interaction) return;
+  if (!interaction || skillUI?.busy()) return;
   if (interaction.kind === 'dealer') send({ type: 'TOGGLE_DEALER', seat: interaction.seat });
   else if (interaction.kind === 'dice') send({ type: 'ROLL_DICE' });
 }
@@ -1229,6 +1232,7 @@ function send(message) {
     showToast('服务器未连接');
     return false;
   }
+  if (skillUI && /^(GRAB_|MOVE_|RELEASE_|SORT_HAND|SHUFFLE_HAND|REVEAL_HAND|CANCEL_GRAB)/.test(message.type)) message.epoch=skillUI.epoch();
   ws.send(JSON.stringify(message));
   return true;
 }
@@ -1314,11 +1318,29 @@ function applyTableState(snapshot) {
     tileMeshes.set(tile.id, mesh); tileGroup.add(mesh);
     updateTilePose(tile, true);
   }
+  skillUI.update(snapshot.skills,true);
   updateMatchingHighlights();
   updateHandZoneGuides();
   updateHandStatus();
   renderScoreboards();
   setStatus(`已连接 · ${players.filter(Boolean).length}/4 人在线`, true);
+}
+
+function expireReveals(now) {
+  let changed=false;
+  for (const t of tiles.values()) {
+    if (!t.openUntil || t.openUntil > now || !t.afterReveal) continue;
+    const { openUntil, openSeat, afterReveal, ...base } = t;
+    const next={...base,...afterReveal};
+    if(next.concealed) { next.type='unknown'; next.value='?'; }
+    applyTileUpdate(next);
+    changed=true;
+  }
+  if (changed) {
+    clearDropPreview();
+    dropPreviewDirty=true;
+    updateMatchingHighlights();
+  }
 }
 
 function applyTileUpdate(tile) {
@@ -1336,7 +1358,9 @@ function applyTileUpdate(tile) {
   const heldIndex = heldIds.indexOf(tile.id);
   if (tile.heldBy === mySeat && heldIndex < 0) heldIds.push(tile.id);
   else if (tile.heldBy !== mySeat && heldIndex >= 0) heldIds.splice(heldIndex, 1);
-  if (previous.type !== tile.type || previous.value !== tile.value) {
+  const glassChanged = !!previous.crystal !== !!tile.crystal || !!previous.publicFace !== !!tile.publicFace;
+  if (previous.type !== tile.type || previous.value !== tile.value || glassChanged) {
+    if (glassChanged) clearDropPreview();
     const oldMesh = tileMeshes.get(tile.id);
     const nextMesh = tileFactory.create(tile);
     if (oldMesh) {
@@ -1374,11 +1398,25 @@ function connect() {
     if (message.type === 'JOIN_OK') {
       applyTableState(message.snapshot);
       setTimeout(() => loader.classList.add('hide'), 250);
+    } else if (message.type === 'SKILLS') {
+      if(skillUI.epoch()!==message.epoch) {
+        pendingGrabIds.clear(); clearDropPreview(); setHover(null);
+        if(message.active) {
+          openSocialSeat=null; openEmojiMenu=false;
+          closeScoreEditor();
+          helpOverlay.hidden = true;
+          chat.dismissInteraction();
+          setStylePanelVisible(false);
+          renderScoreboards();
+        }
+      }
+      skillUI.update(message);
     } else if (message.type === 'TABLE_STATE') {
       applyTableState(message);
     } else if (message.type === 'TILES_UPDATE') {
       if (Array.isArray(message.waitRemainingCounts) && message.waitRemainingCounts.length === 34) waitRemainingCounts = message.waitRemainingCounts;
       for (const tile of message.tiles) applyTileUpdate(tile);
+      skillUI.available();
       dropPreviewDirty = true;
       updateMatchingHighlights();
       updateHandZoneGuides();
@@ -1565,6 +1603,7 @@ function setHover(id) {
 
 function requestGrab(id) {
   if (!id || heldIds.includes(id) || pendingGrabIds.has(id)) return;
+  if (skillUI.intercept(id)) return;
   if (heldIds.length + pendingGrabIds.size >= 4) return showToast('最多同时拾取 4 张牌', 900);
   pendingGrabIds.add(id);
   send({ type: 'GRAB_TILE', tileId: id });
@@ -1700,6 +1739,7 @@ function renderDropPreview() {
   const plan = onTable
     ? planTilePlacement(tiles, handGuideCounts, anchor, items)
     : { error: '只能放在麻将桌台面上' };
+  if(!plan.error && !skillUI.canDrop(plan.handSeat)) plan.error='不可向该手牌区插牌';
   const rejected = !!plan.error;
 
   if (!dropPreview) dropPreview = makeDropPreview();
@@ -1729,7 +1769,7 @@ function renderDropPreview() {
   }
 
   const { gap } = dropPreview;
-  gap.visible = plan.handSeat >= 0 && handGuideCounts[plan.handSeat] > 0;
+  gap.visible = !rejected && plan.handSeat >= 0 && handGuideCounts[plan.handSeat] > 0;
   if (gap.visible) {
     const position = handPosition(plan.handSeat, plan.handIndex - .5, handGuideCounts[plan.handSeat]);
     gap.position.set(position.x, TABLE_TOP + .025, position.z);
@@ -1753,6 +1793,8 @@ function releaseAtPointer() {
   if (!isOnTable(point)) { showToast('只能放在麻将桌台面上'); return; }
 
   const { anchor, items } = releaseTargets(point, held);
+  const preview=planTilePlacement(tiles,handGuideCounts,anchor,items);
+  if (!preview.error && !skillUI.canDrop(preview.handSeat)) return showToast('不可向该手牌区插牌');
   if (held.length === 1) {
     send({ type: 'RELEASE_TILE', ...items[0] });
     return;
@@ -1788,6 +1830,11 @@ function onPointerDown(event) {
   const canvas = renderer.domElement;
   if (event.button === 0) {
     if (pointerInside) canvas.focus({ preventScroll: true });
+    if (hit && skillUI.selectOnly(hit.id)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
     const interaction = interactiveAtPointer();
     if (interaction && !hit) {
       event.preventDefault(); event.stopImmediatePropagation();
@@ -1852,7 +1899,7 @@ function onRightPointerDown(event) {
   const tileIds = [...new Set([...heldIds, ...pendingGrabIds])];
   if (!tileIds.length) return;
   event.preventDefault();
-  send({ type: 'CANCEL_GRABS', tileIds });
+  if (!skillUI.cancelLocked()) send({ type: 'CANCEL_GRABS', tileIds });
 }
 
 function bindInteraction() {
@@ -1905,6 +1952,7 @@ function animate() {
     }
   }
   controls.update();
+  skillUI.frame();
   const now = performance.now();
   updateDiceAnimation(delta, now);
   if (dropPreviewDirty) {
@@ -1940,6 +1988,7 @@ function bindButtons() {
   helpConfirm.addEventListener('click', () => { helpOverlay.hidden = true; helpToggle.focus(); });
   shuffleButton.addEventListener('click', () => send({ type: 'NEXT_ROUND_REQUEST' }));
   ledgerToggle.addEventListener('click', () => setLedgerVisible(!ledgerVisible));
+  document.querySelector('#mixHand').onclick=()=>send({type:'SHUFFLE_HAND'});
   sortHandButton.addEventListener('click', () => send({ type: 'SORT_HAND' }));
   revealHandButton.addEventListener('click', () => {
     const count = [...tiles.values()].filter((tile) => tile.area === 'hand' && tile.standing && tile.handSeat === mySeat).length;
@@ -1949,7 +1998,7 @@ function bindButtons() {
       message: `即将把你桌前立起手牌区的 ${count} 张牌全部翻为正面并平放在桌面上，所有玩家都将看到这些牌面。此操作不可撤销。`,
       confirmText: '确认明牌',
       cancelText: '取消',
-      onConfirm: () => { closeDialog(); send({ type: 'REVEAL_HAND' }); },
+      onConfirm: () => { closeDialog(); if (!revealHandButton.disabled) send({ type: 'REVEAL_HAND' }); },
       onCancel: closeDialog,
     });
   });
@@ -2042,9 +2091,33 @@ function bindButtons() {
   }));
 }
 
+function projectToScreen(v) {
+  v.project(camera);
+  return [(v.x+1)*innerWidth/2,(1-v.y)*innerHeight/2];
+}
+const skillProjection = {
+  hover:()=>hoveredTileId,
+  mesh:id=>tileMeshes.get(id),
+  scene:()=>scene,
+  camera:()=>camera,
+  center:()=>projectToScreen(new THREE.Vector3(0,TABLE_TOP+2.2,0)),
+  key:()=>camera.matrixWorld.elements.join(',')+handGuideCounts.join(','),
+  tile(id) {
+    const mesh=tileMeshes.get(id);
+    if(!mesh) return;
+    const coords=[];
+    for(const x of [-.4,.4]) for(const y of [-.55,.55]) for(const z of [-.25,.25])
+      coords.push(projectToScreen(mesh.localToWorld(new THREE.Vector3(x,y,z))));
+    const xs=coords.map(p=>p[0]), ys=coords.map(p=>p[1]);
+    const x=Math.min(...xs), y=Math.min(...ys);
+    return {x,y,w:Math.max(...xs)-x,h:Math.max(...ys)-y};
+  }
+};
+
 async function main() {
   initScene();
   tileFactory = await createTileFactory(renderer);
+  skillUI=createSkillUI({seat:mySeat,send,expireReveals,players:()=>players,tiles:()=>tiles,project:skillProjection,inform:showToast});
   bindStyleControls();
   bindInteraction(); bindButtons();
   connect();

@@ -53,6 +53,10 @@
 
 </style>
 <link rel="stylesheet" href="/chat.css?v=0.0.4">
+<link rel="preload" as="image" href="/assets/skills/tiles-a.webp" fetchpriority="low">
+<link rel="preload" as="image" href="/assets/skills/tiles-b.webp" fetchpriority="low">
+<link rel="preload" as="image" href="/assets/skills/tiles-c.webp" fetchpriority="low">
+<link rel="stylesheet" href="/assets/skills/skills.css?v=5.4.1">
 <script type="importmap">
 {"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}
 </script>
@@ -165,9 +169,12 @@
     <section class="help-section" aria-labelledby="helpMouseTitle">
       <h3 id="helpMouseTitle">鼠标操作</h3>
       <ul class="help-list">
+        <li><kbd>分发技能牌</kbd><span>在线玩家全部确认后，每人获得 6 张技能牌。平时只能拿取和插入自己的手牌。</span></li>
+        <li><kbd>技能牌</kbd><span>单击缩略图查看详情，再点收起。悬停后点「打出」，按提示选目标并确认。技能期间暂停明牌、理牌和打乱。夜观天象1先选牌头和方向，再拖动排序。默认查看 4 张，余牌不足时查看全部。</span></li>
+        <li><kbd>画笔</kbd><span>全屏标注仅自己可见。选择橡皮后按住左键局部擦除，点击清空擦除全部，Esc 退出画笔。</span></li>
         <li><kbd>左键单击牌</kbd><span>拾取麻将牌 / 放下手中麻将牌</span></li>
         <li><kbd>Ctrl + 左键</kbd><span>连续拾取多张麻将牌，最多 4 张</span></li>
-        <li><kbd>右键</kbd><span>撤销当前拾取操作，将手中牌放回原处</span></li>
+        <li><kbd>右键</kbd><span>撤销当前拾取操作，将手中牌放回原处。顺手牵羊和过河拆桥期间暂停使用。</span></li>
         <li><kbd>按住左键拖动</kbd><span>旋转摄像机视角</span></li>
         <li><kbd>鼠标滚轮</kbd><span>缩放摄像机视角</span></li>
         <li><kbd>中央方位标</kbd><span>切换 / 取消庄家标记</span></li>
@@ -201,7 +208,8 @@
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 22h4M8.5 14.5a7 7 0 1 1 7 0c-.8.6-1.3 1.3-1.5 2.5h-4c-.2-1.2-.7-1.9-1.5-2.5Z"/><path d="M12 3v2M5.6 5.6 7 7M18.4 5.6 17 7"/></svg>
   </button>
   <button type="button" class="hand-tool-btn reveal-hand-btn" id="revealHandBtn" title="确认后将自己立起手牌全部翻为正面并平放在桌面上">明牌</button>
-  <button type="button" class="hand-tool-btn sort-hand-btn" id="sortHandBtn" title="按条、筒、万、东南西北中发白的顺序整理手牌">一键理牌</button>
+  <button type="button" class="hand-tool-btn" id="mixHand" title="随机打乱自己立起的手牌">打乱</button>
+  <button type="button" class="hand-tool-btn sort-hand-btn" id="sortHandBtn" title="按条、筒、万、东南西北中发白的顺序整理手牌">理牌</button>
 </div>
 <div class="action-buttons" aria-label="玩家动作">
   <button class="action-btn chi" data-action="chi" title="宣布吃">吃</button>
@@ -210,6 +218,6 @@
 </div>
 <div class="toast" id="toast"></div>
 <div class="loader" id="loader">正在构建 3D 麻将桌…</div>
-<script type="module" src="/src/free-main.js?v=0.0.27"></script>
+<script type="module" src="/src/free-main.js?v=0.5.4"></script>
 </body>
 </html>

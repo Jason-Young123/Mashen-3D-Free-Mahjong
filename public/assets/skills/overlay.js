@@ -1,0 +1,124 @@
+import { createBeam, goldOutline } from './lighting.js';
+import { cards } from './catalog.js';
+// Both layers are local to the viewport. Ink is never sent to other seats.
+export function createInk() {
+  const canvas = document.createElement('canvas');
+  canvas.id = 'inkLayer';
+  const bar = document.createElement('div');
+  bar.id = 'inkTools';
+  bar.innerHTML =
+    '<button title="画笔 · 左键绘制，Esc 退出" aria-pressed="false">✎ 画笔</button><button class="eraser" title="橡皮 · 左键滑动擦除" aria-label="橡皮" aria-pressed="false"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="2"><path d="M3 14 14 3q1-1 2 0l5 5q1 1 0 2L11 20H8l-5-5Z"/><path d="m8 9 8 8M8 20h14"/></svg></button><button title="一键擦除全部标记">清空</button>';
+  document.body.append(canvas, bar);
+  const ctx = canvas.getContext('2d');
+  const [pen, eraser, clear] = bar.children;
+  let pointer = null,
+    last;
+  function resize() {
+    const saved = document.createElement('canvas');
+    saved.width = canvas.width;
+    saved.height = canvas.height;
+    saved.getContext('2d').drawImage(canvas, 0, 0);
+    const ratio = Math.min(2, devicePixelRatio || 1);
+    canvas.width = innerWidth * ratio;
+    canvas.height = innerHeight * ratio;
+    ctx.scale(ratio, ratio);
+    ctx.drawImage(saved, 0, 0, innerWidth, innerHeight);
+  }
+  resize();
+  addEventListener('resize', resize);
+  let mode = null;
+  function set(on) {
+    mode = on;
+    pointer = null;
+    pen.setAttribute('aria-pressed', String(on === pen));
+    eraser.setAttribute('aria-pressed', String(on === eraser));
+    canvas.classList.toggle('drawing', !!on);
+    bar.classList.toggle('drawing', !!on);
+  }
+  function erase() {
+    ctx.clearRect(0, 0, innerWidth, innerHeight);
+  }
+  for (const tool of [pen, eraser]) tool.onclick = () => set(mode === tool ? null : tool);
+  clear.onclick = erase;
+  addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') set(false);
+  });
+  function stroke(e) {
+    if (pointer !== e.pointerId) return;
+    if (!(e.buttons & 1)) return;
+    const removing = mode === eraser;
+    ctx.globalCompositeOperation = removing ? 'destination-out' : 'source-over';
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = removing ? 28 : 3.4;
+    ctx.strokeStyle = '#ffda54';
+    ctx.shadowBlur = removing ? 0 : 3;
+    ctx.shadowColor = '#582007';
+    ctx.beginPath();
+    ctx.moveTo(last.clientX, last.clientY);
+    ctx.lineTo(e.clientX + 0.01, e.clientY);
+    ctx.stroke();
+    last = e;
+  }
+  canvas.onpointerdown = (e) => {
+    if (pointer !== null || e.button !== 0) return;
+    canvas.setPointerCapture(e.pointerId);
+    pointer = e.pointerId;
+    last = e;
+    stroke(e);
+  };
+  canvas.onpointermove = stroke;
+  canvas.onlostpointercapture = (e) => {
+    if (e.pointerId === pointer) pointer = null;
+  };
+  return {
+    reset() {
+      erase();
+      set(false);
+    },
+    stop: () => set(false),
+    active: () => canvas.classList.contains('drawing'),
+  };
+}
+
+// Lighting lives in the 3D scene. Only the selected tile outline is drawn in screen space.
+export function createSpotlight(project) {
+  const el = document.createElement('canvas');
+  el.id = 'skillLights';
+  document.body.append(el);
+  const ctx = el.getContext('2d');
+  let previous = '';
+  const beam = createBeam(project);
+  return (a, selected, confirmed) => {
+    const color = cards[a?.card]?.color;
+    beam(a, color);
+    if (el.hidden !== !a) el.hidden = !a;
+    if (!a) {
+      previous = '';
+      return;
+    }
+    const mesh = selected && project.mesh(selected);
+    mesh?.updateWorldMatrix(true, false);
+    const key = [
+      project.key(),
+      color,
+      a.actor,
+      a.target,
+      selected,
+      confirmed,
+      innerWidth,
+      innerHeight,
+      mesh?.matrixWorld.elements.join(','),
+    ].join(':');
+    if (key === previous) return;
+    previous = key;
+    const ratio = Math.min(devicePixelRatio || 1, 2);
+    if (el.width !== Math.round(innerWidth * ratio)) el.width = Math.round(innerWidth * ratio);
+    if (el.height !== Math.round(innerHeight * ratio)) el.height = Math.round(innerHeight * ratio);
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.clearRect(0, 0, innerWidth, innerHeight);
+    ctx.fillStyle = 'rgba(2,8,16,.13)';
+    ctx.fillRect(0, 0, innerWidth, innerHeight);
+    if (mesh) goldOutline(ctx, mesh, project.camera(), confirmed);
+  };
+}

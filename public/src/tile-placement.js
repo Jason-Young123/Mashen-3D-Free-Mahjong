@@ -108,6 +108,17 @@ function intersectionArea(subject, clip) {
   return polygonArea(output);
 }
 
+// Use the same overlap threshold as placement when a loose tile was
+// physically stacked on top of the wall.
+export function coversTile(upper, lower) {
+  if (!(upper.position?.y > lower.position?.y + TILE_HALF_D)) return false;
+  const { x, z } = upper.position;
+  if (Math.abs(x - lower.position.x) > 1.4 || Math.abs(z - lower.position.z) > 1.4) return false;
+  const base = tileFootprint(lower.position.x, lower.position.z, lower.yaw);
+  const lid = tileFootprint(x, z, upper.yaw, upper.standing);
+  return intersectionArea(lid, base) / polygonArea(lid) > STACK_OVERLAP_THRESHOLD + 1e-9;
+}
+
 export function resolveTablePlacement(tiles, tileId, x, z, yaw) {
   const footprint = tileFootprint(x, z, yaw);
   const footprintArea = polygonArea(footprint);

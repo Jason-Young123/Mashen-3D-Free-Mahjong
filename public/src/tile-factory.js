@@ -4,7 +4,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 const COLS = 9, ROWS = 4;
 const FENG = ['東', '南', '西', '北', '中', '發', '白'];
 
-function atlasIndex(type, value) {
+export function atlasIndex(type, value) {
   if (type === 'wan') return Number(value) - 1;
   if (type === 'tong') return 9 + Number(value) - 1;
   if (type === 'tiao') return 18 + Number(value) - 1;
@@ -54,6 +54,55 @@ export async function createTileFactory(renderer) {
   const geometry = new RoundedBoxGeometry(.8, 1.1, .5, 4, .05);
   const sideMaterial = new THREE.MeshStandardMaterial({ map: sideTexture, roughness: .38, metalness: .03 });
   const backMaterial = new THREE.MeshStandardMaterial({ map: backTexture, color: '#1b6845', roughness: .42, metalness: .04 });
+  // As in v4, each outward-facing surface carries the same readable atlas
+  // tile. The clear edges and faces stay neutral regardless of back color.
+  const crystalSide = new THREE.MeshPhysicalMaterial({
+    color: 0xffffff, roughness: .13, clearcoat: 1, clearcoatRoughness: .08,
+    transparent: true, opacity: .52, depthWrite: false,
+    // Neutral equivalent of the v4 cyan emission at the same luminance.
+    emissive: 0x727272, emissiveIntensity: .65,
+  });
+  // Only permanent public tiles get the stronger glow. Private wall
+  // previews and timed reveals keep the original neutral glass.
+  const permanentSide = crystalSide.clone();
+  permanentSide.emissiveIntensity = 3.2;
+  // One halo for the complete 3D silhouette, including sides, ends and
+  // corners. The centre stays faint so both printed faces remain readable.
+  const glowGeometry = new THREE.BoxGeometry(1.28, 1.58, .98);
+  const glowMaterial = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: `
+      varying vec3 localPoint;
+      varying vec3 viewRay;
+      void main() {
+        vec4 mv = modelViewMatrix * vec4(position, 1.);
+        localPoint = position;
+        viewRay = mv.xyz * mat3(modelViewMatrix);
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `
+      varying vec3 localPoint;
+      varying vec3 viewRay;
+      float tileDistance(vec3 p) {
+        vec3 q = abs(p) - vec3(.35, .50, .20);
+        return length(max(q, 0.)) + min(max(q.x, max(q.y, q.z)), 0.) - .05;
+      }
+      void main() {
+        vec3 ray = normalize(viewRay);
+        float lo = 0., hi = 2.3;
+        // Minimise distance to the rounded tile along this camera ray.
+        for (int i = 0; i < 10; i++) {
+          float a = mix(lo, hi, .333333), b = mix(lo, hi, .666667);
+          if (tileDistance(localPoint + ray * a) < tileDistance(localPoint + ray * b)) hi = b;
+          else lo = a;
+        }
+        float d = tileDistance(localPoint + ray * ((lo + hi) * .5));
+        float outside = max(0., d);
+        float halo = .55 * exp(-abs(d) * 32.) + .28 * exp(-outside * 10.);
+        halo *= (1. - smoothstep(.14,.235,d)) * smoothstep(-.095, -.012, d);
+        gl_FragColor = vec4(vec3(1.), halo + .045 * (1. - smoothstep(-.1,0.,d)));
+      }`,
+  });
   const questionMaterial = new THREE.MeshStandardMaterial({ map: questionTexture, roughness: .36, metalness: .02, emissive: '#000000' });
   const previewMaterialOptions = {
     transparent: true, opacity: .52, depthWrite: false,
@@ -75,10 +124,29 @@ export async function createTileFactory(renderer) {
     faceTexture.needsUpdate = true;
     const faceMaterial = new THREE.MeshStandardMaterial({ map: faceTexture, color: new THREE.Color().setScalar(faceBrightness), roughness: .34, metalness: .02, emissive: '#000000' });
     const hiddenFaceMaterial = tile.concealed ? questionMaterial.clone() : null;
-    const side = preview ? previewSideMaterial : sideMaterial;
+    const glass = tile.publicFace ? permanentSide : crystalSide;
+    const side = tile.crystal ? glass : preview ? previewSideMaterial : sideMaterial;
+    if (tile.crystal) {
+      faceMaterial.setValues({ transparent: true, opacity: .91, roughness: .12 });
+    }
     const back = preview ? previewBackMaterial : backMaterial;
     if (preview) (hiddenFaceMaterial || faceMaterial).setValues(previewMaterialOptions);
-    const mesh = new THREE.Mesh(geometry, [side, side, side, side, hiddenFaceMaterial || faceMaterial, back]);
+    const mesh = new THREE.Mesh(geometry, [side, side, side, side, hiddenFaceMaterial || faceMaterial, tile.crystal ? faceMaterial : back]);
+    if (tile.crystal) {
+      mesh.userData.crystal = true;
+      const outline = new THREE.BoxGeometry(.772, 1.07, .472);
+      const edge = new THREE.LineSegments(new THREE.EdgesGeometry(outline),
+        new THREE.LineBasicMaterial({color: 0xffffff, transparent: true, opacity: .95}));
+      outline.dispose();
+      edge.renderOrder=3;
+      mesh.add(edge);
+      if (tile.publicFace && !preview) {
+        const glow = new THREE.Mesh(glowGeometry, glowMaterial);
+        glow.name = 'permanent-tile-glow';
+        glow.renderOrder = 4;
+        mesh.add(glow);
+      }
+    }
     mesh.castShadow = !preview;
     mesh.receiveShadow = !preview;
     mesh.userData.tileId = tile.id;
@@ -105,7 +173,7 @@ export async function createTileFactory(renderer) {
 
   function setHighlighted(mesh, highlighted) {
     const material = mesh?.userData?.faceMaterial;
-    if (!material || mesh.userData.concealed) highlighted = false;
+    if (!material || mesh.userData.concealed || mesh.userData.crystal) highlighted = false;
     if (!material || mesh.userData.highlighted === highlighted) return;
     material.color.set(highlighted ? '#4A96C8' : '#ffffff').multiplyScalar(faceBrightness);
     material.emissive.set(highlighted ? '#2B79A8' : '#000000');
@@ -114,6 +182,10 @@ export async function createTileFactory(renderer) {
   }
 
   function disposeMesh(mesh) {
+    if (mesh.userData.crystal) for (const part of mesh.children) {
+      if (part.material === glowMaterial) continue;
+      part.geometry.dispose(); part.material.dispose();
+    }
     meshes.delete(mesh);
     if (mesh.userData.faceTexture) mesh.userData.faceTexture.dispose();
     mesh.userData.faceMaterial?.dispose();
@@ -133,7 +205,8 @@ export async function createTileFactory(renderer) {
   }
 
   function dispose() {
-    geometry.dispose(); sideMaterial.dispose(); backMaterial.dispose(); questionMaterial.dispose();
+    glowGeometry.dispose(); glowMaterial.dispose();
+    geometry.dispose(); permanentSide.dispose(); crystalSide.dispose(); sideMaterial.dispose(); backMaterial.dispose(); questionMaterial.dispose();
     previewSideMaterial.dispose(); previewBackMaterial.dispose();
     sideTexture.dispose(); backTexture.dispose(); questionTexture.dispose(); atlas.dispose();
   }

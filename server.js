@@ -1,3 +1,5 @@
+import { createSkills } from './public/assets/skills/round.js';
+import { canMove, canAccess, riverTile, cancelLocked } from './public/assets/skills/catalog.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -77,7 +79,72 @@ function wallPositions() {
   return out;
 }
 
+let grabSerial = 0;
+function restorePickups(onlySeat = null) {
+  const held = [...tiles.values()].filter(t => t.heldBy != null && (onlySeat == null || t.heldBy === onlySeat));
+  held.sort((a,b) => b.grabOrigin.order - a.grabOrigin.order);
+  const changed = [];
+  for (const t of held) restoreGrabOriginState({seat:t.heldBy}, t, changed);
+  broadcastTiles([...new Set(changed)]);
+}
+function restoredHand(seat) {
+  const ids = [...hands[seat]];
+  for (const t of tiles.values()) if (t.grabOrigin?.handSeat === seat) ids.push(t.id);
+  return ids;
+}
+
+const skills = createSkills({
+  online: () => players.flatMap((p,i) => p?.ws.readyState === WebSocket.OPEN ? [i] : []),
+  identity:s=>s+':'+players[s]?.sessionId,
+  wall:(includeHeld=false)=>[...tiles.values()].flatMap(t=>{
+    if(t.area==='wall')return [t];
+    if(includeHeld && t.grabOrigin?.area==='wall')return [{...t,...t.grabOrigin}];
+    return [];
+  }),
+  covers: () => [...tiles.values()].map(t=>t.grabOrigin ?? t).filter(t=>t.area==='table' && t.layer>0),
+  river: () => [...tiles.values()].some(t=>riverTile(t.grabOrigin || t)),
+  revealHand,
+  pickup:(s,id)=>handleMessage(players[s].ws,{type:'GRAB_TILE',tileId:id,epoch:skills.state.epoch}),
+  privateTiles:(s,selected)=>send(players[s]?.ws,{type:'TILES_UPDATE',tiles:selected.map(t=>serializeTile(t,s)),waitRemainingCounts:getWaitRemainingCounts(s)}),
+  hand: s => hands[s], tile: id => tiles.get(id), shuffle, restore:restorePickups,
+  restoredHand, restoredSize: s => restoredHand(s).length,
+  publish: (s,msg) => send(players[s]?.ws,msg), updateTiles:broadcastTiles,
+  notice: (s,message) => send(players[s]?.ws,{type:'NOTICE',message}),
+});
+// Both the reveal button and allin lay the standing hand flat on the table.
+function revealHand(seat) {
+  const handIds = [...hands[seat]];
+  hands[seat] = [];
+  const changed = [];
+  for (const tileId of handIds) {
+    const tile = tiles.get(tileId);
+    if (!tile || tile.heldBy !== null || tile.area !== 'hand' || tile.handSeat !== seat) continue;
+    tile.heldBy = null;
+    tile.area = 'table';
+    tile.handSeat = null;
+    tile.hiddenForSeat = null;
+    tile.standing = false;
+    tile.faceUp = true;
+    tile.yaw = SEAT_YAW[seat];
+    tile.layer = 0;
+    tile.depthBias = 0;
+    tile.position = { x: tile.position.x, y: TABLE_TOP + TILE_HALF_D, z: tile.position.z };
+    delete tile.grabOrigin;
+    tile.revision++;
+    changed.push(tile);
+  }
+  for (const tile of changed) {
+    const placement = resolveTablePlacement(tiles, tile.id, tile.position.x, tile.position.z, tile.yaw);
+    tile.layer = placement.layer;
+    tile.depthBias = placement.depthBias;
+    tile.position.y = placement.y;
+  }
+  broadcastTiles(changed);
+  send(players[seat].ws, { type: 'HAND_REVEALED', count: changed.length });
+}
+
 function createInitialTable() {
+  skills.reset();
   if (diceTimer) clearTimeout(diceTimer);
   diceTimer = null;
   dealerSeat = null;
@@ -91,6 +158,7 @@ function createInitialTable() {
     next.set(`tile-${String(i + 1).padStart(3, '0')}`, {
       id: `tile-${String(i + 1).padStart(3, '0')}`,
       ...deck[i],
+      wallSlot:i,
       position: positions[i].position,
       yaw: positions[i].yaw,
       layer: positions[i].layer,
@@ -116,9 +184,28 @@ function seatPlayers() {
 
 function serializeTile(tile, viewerSeat) {
   const { grabOrigin, hiddenForSeat, ...visible } = tile;
-  const concealed = (Number.isInteger(tile.hiddenForSeat) && tile.hiddenForSeat !== viewerSeat) ||
+  if(grabOrigin){
+    visible.fromHand=grabOrigin.handSeat;
+    if(riverTile(grabOrigin)) visible.fromRiver=true;
+    if(grabOrigin.area==='wall')visible.fromWall=grabOrigin.layer;
+    if (grabOrigin.area==='wall' || (grabOrigin.area==='table' && grabOrigin.layer>0)) {
+      const {area,position,yaw,layer,standing} = grabOrigin;
+      visible.stackOrigin = {area,position,yaw,layer,standing};
+    }
+  }
+  const permanent = tile.publicFace || (tile.area==='wall' && skills.exposed(tile.id,viewerSeat));
+  const concealed = tile.area === 'wall' || (Number.isInteger(tile.hiddenForSeat) && tile.hiddenForSeat !== viewerSeat) ||
     (tile.area === 'held' && Number.isInteger(tile.heldBy) && tile.heldBy !== viewerSeat) ||
     (tile.area === 'hand' && tile.standing && tile.handSeat !== viewerSeat);
+  // Supply a viewer-specific fallback for local expiry, even if the next
+  // broadcast is delayed. Public and private permanent reveals take priority.
+  if (tile.openUntil > Date.now()) {
+    return { ...visible, concealed:false, crystal:true,
+      afterReveal: {crystal:!!permanent, concealed:!permanent && concealed} };
+  }
+  delete visible.openUntil;
+  delete visible.openSeat;
+  if(permanent) return {...visible, concealed:false, crystal:true};
   if (concealed) return { ...visible, type: 'unknown', value: '?', concealed: true };
   return { ...visible, concealed: false };
 }
@@ -139,6 +226,7 @@ function waitTileIndex(tile) {
 function getWaitRemainingCounts(viewerSeat) {
   const counts = Array(34).fill(0);
   for (const tile of tiles.values()) {
+    if (tile.publicFace || tile.openUntil > Date.now() || skills.exposed(tile.id,viewerSeat)) continue;
     const faceDown = tile.faceUp === false && tile.area !== 'hand' && tile.area !== 'held';
     const opponentHand = tile.area === 'hand' && tile.standing && Number.isInteger(tile.handSeat) && tile.handSeat !== viewerSeat;
     const opponentHeld = tile.area === 'held' && Number.isInteger(tile.heldBy) && tile.heldBy !== viewerSeat;
@@ -153,6 +241,7 @@ function tableSnapshot(viewerSeat) {
   return {
     type: 'TABLE_STATE',
     tableVersion,
+    skills:skills.snapshot(viewerSeat),
     waitRemainingCounts: getWaitRemainingCounts(viewerSeat),
     tiles: [...tiles.values()].map((tile) => serializeTile(tile, viewerSeat)),
     hands,
@@ -327,25 +416,6 @@ function restoreGrabOrigins(ws, tileIds) {
   return restored;
 }
 
-function releaseHeldForSeat(seat) {
-  const changed = [];
-  for (const tile of tiles.values()) {
-    if (tile.heldBy !== seat) continue;
-    tile.heldBy = null;
-    tile.area = 'table';
-    tile.handSeat = null;
-    tile.hiddenForSeat = null;
-    tile.standing = false;
-    const placement = resolveTablePlacement(tiles, tile.id, tile.position.x, tile.position.z, tile.yaw);
-    tile.layer = placement.layer; tile.depthBias = placement.depthBias;
-    tile.position.y = placement.y;
-    delete tile.grabOrigin;
-    tile.revision++;
-    changed.push(tile);
-  }
-  return changed;
-}
-
 function handleMessage(ws, message) {
   if (!message || typeof message.type !== 'string') return;
   if (message.type === 'WATCH_LOBBY') {
@@ -374,13 +444,14 @@ function handleMessage(ws, message) {
       send(ws, { type: 'ERROR', message: '该头像已被其他玩家选择，请返回大厅重新选择' });
       return;
     }
-    if (current && current.ws !== ws && current.sessionId === sessionId) current.ws.close(4001, 'replaced');
+    if (current && current.ws !== ws && current.sessionId === sessionId) { restorePickups(seat); current.ws.close(4001, 'replaced'); }
     ws.seat = seat;
     ws.sessionId = sessionId;
     players[seat] = { seat, name: sanitizeName(message.name), avatar, sessionId, ws };
     send(ws, { type: 'JOIN_OK', seat, snapshot: tableSnapshot(seat) });
     broadcastPlayers();
     broadcastLobby();
+    skills.refresh();
     if (current?.ws !== ws) noteNextRoundPlayerChange(players[seat], current ? 'reconnected' : 'joined');
     return;
   }
@@ -390,10 +461,10 @@ function handleMessage(ws, message) {
 
   if (message.type === 'LEAVE') {
     const player = players[seat];
-    const changed = releaseHeldForSeat(seat);
+    restorePickups(seat);
     players[seat] = null;
     ws.seat = null;
-    broadcastTiles(changed);
+    skills.refresh(seat);
     broadcast({ type: 'PLAYER_OFFLINE', seat, name: player.name });
     broadcastPlayers();
     broadcastLobby();
@@ -402,6 +473,11 @@ function handleMessage(ws, message) {
     return;
   }
 
+  const reject = messageText => send(ws, { type:'ACTION_REJECTED', action:message.type, tileId:message.tileId, message:messageText });
+  if (skills.state.active && ['NEXT_ROUND_REQUEST','NEXT_ROUND_CONFIRM','SCORE_CHANGE','SCORE_DELTA',
+    'TOGGLE_DEALER','ROLL_DICE','PLAYER_ACTION','SOCIAL_INTERACTION','EMOJI_REACTION'].includes(message.type))
+    return reject('请等待技能完成');
+  if (pendingNextRound && message.type === 'SKILL_PLAY') return reject('请先完成下一局表决');
   if (message.type === 'NEXT_ROUND_REQUEST') {
     if (pendingNextRound) return send(ws, { type: 'NOTICE', message: '已有下一局申请正在等待确认' });
     const online = players.filter((player) => player?.ws.readyState === WebSocket.OPEN);
@@ -436,13 +512,33 @@ function handleMessage(ws, message) {
     return;
   }
 
+  if (message.type.startsWith('SKILL_')) return skills.handle(seat, message);
+  if (['SORT_HAND','SHUFFLE_HAND','REVEAL_HAND'].includes(message.type) &&
+      (skills.state.active || (message.epoch != null && message.epoch !== skills.state.epoch)))
+    return reject('技能结算期间不能明牌、理牌或打乱');
+  if (cancelLocked(skills.state) && ['CANCEL_GRAB','CANCEL_GRABS'].includes(message.type))
+    return reject('该技能结束前不能撤销拾取');
+  if (['GRAB_TILE','RELEASE_TILE','RELEASE_TILES','MOVE_TILE','MOVE_TILES','REVEAL_HAND','CANCEL_GRABS','CANCEL_GRAB'].includes(message.type)) {
+    if (!canMove(skills.state,seat) || (message.epoch != null && message.epoch !== skills.state.epoch)) {
+      if (!message.type.startsWith('MOVE_')) reject(skills.state.dealt ? '技能阶段已切换，暂时无法操作' : '请先分发技能牌');
+      return;
+    }
+  }
   if (message.type === 'GRAB_TILE') {
     const tile = tiles.get(String(message.tileId));
     if (!tile || tile.heldBy !== null) return send(ws, { type: 'ACTION_REJECTED', action: 'GRAB_TILE', tileId: String(message.tileId), message: '这张牌正在被其他玩家操作或不存在' });
+    if (!canAccess(skills.state,seat,tile.handSeat)) return reject('无法拾取其他玩家的手牌');
+    const action=skills.state.active;
+    if (action?.phase==='act' && tile.handSeat===action.target && tile.id!==action.picked)
+      return reject('只能拿取本次选中的手牌');
+    if (skills.state.active?.phase === 'draw' && tile.handSeat !== seat && tile.area !== 'wall')
+      return reject('补摸时只能操作自己的手牌和牌堆');
     const heldCount = [...tiles.values()].filter((item) => item.heldBy === seat).length;
     if (heldCount >= 4) return send(ws, { type: 'ACTION_REJECTED', action: 'GRAB_TILE', tileId: tile.id, message: '最多同时拾取 4 张牌' });
     const handIndex = Number.isInteger(tile.handSeat) ? hands[tile.handSeat].indexOf(tile.id) : -1;
+    skills.onPickup(tile.id);
     tile.grabOrigin = {
+      order: ++grabSerial,
       position: { ...tile.position }, yaw: tile.yaw, faceUp: tile.faceUp, standing: tile.standing,
       area: tile.area, handSeat: tile.handSeat, handIndex, layer: tile.layer || 0,
       depthBias: tile.depthBias || 0, hiddenForSeat: tile.hiddenForSeat ?? null,
@@ -532,6 +628,7 @@ function handleMessage(ws, message) {
 
     const plan = planTilePlacement(tiles, hands.map((hand) => hand.length), anchor, items);
     if (plan.error) return send(ws, { type: 'ACTION_REJECTED', action: message.type, message: plan.error });
+    if (!canAccess(skills.state,seat,plan.handSeat)) return reject('无法向其他玩家的手牌区插牌');
     const inHand = plan.handSeat >= 0;
     for (const [index, tile] of prepared.entries()) {
       Object.assign(tile, plan.placements[index], {
@@ -540,6 +637,15 @@ function handleMessage(ws, message) {
         handSeat: inHand ? plan.handSeat : null,
         hiddenForSeat: inHand ? plan.handSeat : null,
       });
+      if (skills.state.active?.card === 6 && !inHand && !tile.faceUp && tile.layer > 0) {
+        const support = [...tiles.values()].filter(t => t.area === 'wall' && t.layer === tile.layer - 1)
+          .map(t => ({t, distance: Math.hypot(t.position.x - tile.position.x, t.position.z - tile.position.z)}))
+          .sort((a,b) => a.distance - b.distance)[0];
+        if (support && support.distance <= TILE_H / 2) {
+          tile.area = 'wall';
+          tile.wallSlot = support.t.wallSlot;
+        }
+      }
       delete tile.grabOrigin;
       if (!inHand || grouped) tile.revision++;
     }
@@ -552,38 +658,18 @@ function handleMessage(ws, message) {
     return;
   }
 
-  if (message.type === 'REVEAL_HAND') {
-    const handIds = [...hands[seat]];
-    hands[seat] = [];
-    const changed = [];
-    for (const tileId of handIds) {
-      const tile = tiles.get(tileId);
-      if (!tile || tile.heldBy !== null || tile.area !== 'hand' || tile.handSeat !== seat) continue;
-      tile.heldBy = null;
-      tile.area = 'table';
-      tile.handSeat = null;
-      tile.hiddenForSeat = null;
-      tile.standing = false;
-      tile.faceUp = true;
-      tile.yaw = SEAT_YAW[seat];
-      tile.layer = 0;
-      tile.depthBias = 0;
-      tile.position = { x: tile.position.x, y: TABLE_TOP + TILE_HALF_D, z: tile.position.z };
-      delete tile.grabOrigin;
-      tile.revision++;
-      changed.push(tile);
-    }
-    for (const tile of changed) {
-      const placement = resolveTablePlacement(tiles, tile.id, tile.position.x, tile.position.z, tile.yaw);
-      tile.layer = placement.layer;
-      tile.depthBias = placement.depthBias;
-      tile.position.y = placement.y;
-    }
-    broadcastTiles(changed);
-    send(ws, { type: 'HAND_REVEALED', count: changed.length });
-    return;
-  }
+  if (message.type === 'REVEAL_HAND') return revealHand(seat);
 
+  if (message.type === 'SHUFFLE_HAND') {
+    const list = hands[seat];
+    const order = list.join();
+    shuffle(list);
+    if (list.length > 1 && order === list.join()) list.push(list.shift());
+    const changed = [];
+    layoutHand(seat,changed);
+    broadcastTiles(changed);
+    return send(ws,{type:'NOTICE',message:list.length > 1 ? '已打乱手牌' : '至少需要两张手牌'});
+  }
   if (message.type === 'SORT_HAND') {
     const list = hands[seat];
     if (!list.length) return send(ws, { type: 'HAND_SORTED', count: 0 });
@@ -703,7 +789,7 @@ createInitialTable();
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml',
+  '.json': 'application/json; charset=utf-8', '.webp': 'image/webp', '.png': 'image/png', '.svg': 'image/svg+xml',
   '.woff2': 'font/woff2', '.wasm': 'application/wasm',
 };
 
@@ -769,9 +855,9 @@ wss.on('connection', (ws) => {
     if (isSeated(ws)) {
       const seat = ws.seat;
       const player = players[seat];
-      const changed = releaseHeldForSeat(seat);
+      restorePickups(seat);
       players[seat] = null;
-      broadcastTiles(changed);
+      skills.refresh(seat);
       broadcast({ type: 'PLAYER_OFFLINE', seat, name: player.name });
       broadcastPlayers();
       broadcastLobby();

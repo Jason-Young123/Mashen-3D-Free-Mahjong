@@ -1,14 +1,18 @@
 import { createSkillUI } from '../assets/skills/ui.js';
+import { previewWall } from './wall-placement.js?v=0.5.5.3';
 import * as THREE from 'three';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { createTileFactory, tileQuaternion } from './tile-factory.js?v=0.5.4';
+import { createTileFactory, tileQuaternion } from './tile-factory.js?v=0.5.5.3';
 import { getMahjongWaits, isWinningHand } from './mahjong-wait.js?v=0.0.14';
 import { createTableChat } from './table-chat.js';
 import {
   TILE_W, TILE_H, TILE_D, TABLE_TOP, TABLE_LIMIT, HAND_DIST, HAND_GAP, SEAT_YAW,
   handPosition, handZoneHalfWidth, planTilePlacement, validTablePoint,
-} from './tile-placement.js?v=0.0.1';
+} from './tile-placement.js';
 
 const SEAT_NAMES = ['东', '南', '西', '北'];
 const DEFAULT_CAMERA_POSITIONS = [[23, 17, 0], [0, 17, 23], [-23, 17, 0], [0, 17, -23]];
@@ -1264,7 +1268,7 @@ function applyTileMotion(motion) {
 
 function isHighlightableTile(tile) {
   if (!tile || tile.concealed || tile.type === 'unknown' || !tile.faceUp || tile.heldBy !== null && tile.heldBy !== undefined) return false;
-  if (tile.area === 'table' && !tile.standing) return true;
+  if ((tile.area === 'table' || tile.area === 'wall') && !tile.standing) return true;
   return tile.area === 'hand' && tile.standing && tile.handSeat === mySeat;
 }
 
@@ -1359,12 +1363,12 @@ function applyTileUpdate(tile) {
   if (tile.heldBy === mySeat && heldIndex < 0) heldIds.push(tile.id);
   else if (tile.heldBy !== mySeat && heldIndex >= 0) heldIds.splice(heldIndex, 1);
   const glassChanged = !!previous.crystal !== !!tile.crystal || !!previous.publicFace !== !!tile.publicFace;
-  if (previous.type !== tile.type || previous.value !== tile.value || glassChanged) {
-    if (glassChanged) clearDropPreview();
+  if (glassChanged) {
+    clearDropPreview();
     const oldMesh = tileMeshes.get(tile.id);
     const nextMesh = tileFactory.create(tile);
     if (oldMesh) {
-      // Conceal/reveal replaces the face material and mesh. Preserve its current
+      // Switching glass replaces the mesh. Preserve its current
       // visual transform so the replacement continues from the same point
       // instead of appearing at the default world origin before interpolation.
       nextMesh.position.copy(oldMesh.position);
@@ -1376,6 +1380,15 @@ function applyTileUpdate(tile) {
     tileMeshes.set(tile.id, nextMesh); tileGroup.add(nextMesh);
   }
   updateTilePose(tile, tile.heldBy === mySeat);
+  // On a face-down return, keep only this player's already visible face
+  // until the normal drop has turned it towards the felt. No wall identities
+  // are sent to other seats. A new pickup supersedes the pending mask.
+  if (!glassChanged && previous.heldBy === mySeat && !previous.concealed &&
+      tile.area === 'wall' && tile.concealed) {
+    const mesh = tileMeshes.get(tile.id);
+    mesh.material[4] = mesh.userData.faceMaterial;
+    mesh.userData.maskOnLanding = true;
+  }
   if (pickedWaitState) openWaitHintForDiscard(tile.id, pickedWaitState.hand, pickedWaitState.result);
   if (releasedAutoHintTile) closeWaitHintAutoOpen();
 }
@@ -1680,6 +1693,11 @@ function makeDropPreview() {
   const outline = new THREE.EdgesGeometry(box);
   box.dispose();
   const outlineMaterial = new THREE.LineBasicMaterial({ color: '#ff7469', depthTest: false, depthWrite: false });
+  const wallOutline = new LineSegmentsGeometry().fromEdgesGeometry(outline);
+  const wallMaterial = new LineMaterial({
+    color: '#ffdb68', linewidth: 2.2, dashed: true, dashSize: .13, gapSize: .075, transparent: true,
+    depthTest: false, depthWrite: false, toneMapped: false,
+  });
   const gap = new THREE.Mesh(
     new THREE.PlaneGeometry(.045, 1.05),
     new THREE.MeshBasicMaterial({ color: '#a9f0db', depthWrite: false, side: THREE.DoubleSide }),
@@ -1688,12 +1706,12 @@ function makeDropPreview() {
   gap.visible = false;
   group.add(gap);
   scene.add(group);
-  return { group, outline, outlineMaterial, gap, tiles: new Map() };
+  return { group, outline, outlineMaterial, wallMaterial, wallOutline, gap, tiles: new Map(), wallSlots: null };
 }
 
 function removeDropPreviewTile(id, previewTile) {
   dropPreview.group.remove(previewTile.group);
-  tileFactory.disposeMesh(previewTile.mesh);
+  if (previewTile.mesh) tileFactory.disposeMesh(previewTile.mesh);
   dropPreview.tiles.delete(id);
 }
 
@@ -1702,6 +1720,7 @@ function clearDropPreview() {
   if (!dropPreview) return;
   for (const [id, previewTile] of dropPreview.tiles) removeDropPreviewTile(id, previewTile);
   dropPreview.gap.visible = false;
+  dropPreview.wallSlots = null;
 }
 
 function showDropPreviewNotice(message, rejected) {
@@ -1717,16 +1736,15 @@ function showDropPreviewNotice(message, rejected) {
 
 function renderDropPreview() {
   const held = getHeldTiles();
-  if (!dropPreviewToggle.checked || !connected || !pointerInside || !held.length) {
+  if (!connected || !pointerInside || !held.length) {
     clearDropPreview();
     return;
   }
 
-  cursorDot.visible = false;
   const point = tablePoint();
   if (!point) {
     clearDropPreview();
-    showDropPreviewNotice('只能放在麻将桌台面上', true);
+    if (dropPreviewToggle.checked) showDropPreviewNotice('只能放在麻将桌台面上', true);
     return;
   }
 
@@ -1736,13 +1754,22 @@ function renderDropPreview() {
     z: THREE.MathUtils.clamp(point.z, -TABLE_LIMIT, TABLE_LIMIT),
   };
   const { anchor, items } = releaseTargets(previewPoint, held);
+  // Wall slots are an explicit commit indicator even with the optional
+  // general-purpose landing preview switched off.
+  const wall = onTable && previewWall(tiles, items, point, raycaster.ray.direction);
+  if (!wall && !dropPreviewToggle.checked) {
+    clearDropPreview();
+    updateCursorAndHover();
+    return;
+  }
+  cursorDot.visible = false;
   const plan = onTable
-    ? planTilePlacement(tiles, handGuideCounts, anchor, items)
+    ? wall || planTilePlacement(tiles, handGuideCounts, anchor, items)
     : { error: '只能放在麻将桌台面上' };
   if(!plan.error && !skillUI.canDrop(plan.handSeat)) plan.error='不可向该手牌区插牌';
   const rejected = !!plan.error;
 
-  if (!dropPreview) dropPreview = makeDropPreview();
+  dropPreview.wallSlots = rejected ? null : plan.wallSlots ?? null;
   for (const [id, previewTile] of dropPreview.tiles) {
     if (!heldIds.includes(id)) removeDropPreviewTile(id, previewTile);
   }
@@ -1750,11 +1777,12 @@ function renderDropPreview() {
     let previewTile = dropPreview.tiles.get(tile.id);
     if (!previewTile) {
       const group = new THREE.Group();
-      const mesh = tileFactory.create(tile, { preview: true });
       const outline = new THREE.LineSegments(dropPreview.outline, dropPreview.outlineMaterial);
-      group.add(mesh, outline);
+      const slot = new LineSegments2(dropPreview.wallOutline, dropPreview.wallMaterial);
+      slot.renderOrder = 12;
+      group.add(outline, slot);
       dropPreview.group.add(group);
-      previewTile = { group, mesh, outline };
+      previewTile = { group, mesh: null, outline, slot };
       dropPreview.tiles.set(tile.id, previewTile);
     }
     const item = items[index];
@@ -1762,8 +1790,13 @@ function renderDropPreview() {
       position: { ...item.position, y: TABLE_TOP + TILE_D / 2 },
       standing: false, yaw: item.yaw, faceUp: item.faceUp,
     };
-    previewTile.mesh.visible = !rejected;
+    if (dropPreviewToggle.checked && !previewTile.mesh) {
+      previewTile.mesh = tileFactory.create(tile, { preview: true });
+      previewTile.group.add(previewTile.mesh);
+    }
+    if (previewTile.mesh) previewTile.mesh.visible = dropPreviewToggle.checked && !rejected;
     previewTile.outline.visible = rejected;
+    previewTile.slot.visible = !!wall && !rejected;
     previewTile.group.position.set(pose.position.x, pose.position.y, pose.position.z);
     previewTile.group.quaternion.copy(tileQuaternion(pose));
   }
@@ -1793,10 +1826,20 @@ function releaseAtPointer() {
   if (!isOnTable(point)) { showToast('只能放在麻将桌台面上'); return; }
 
   const { anchor, items } = releaseTargets(point, held);
-  const preview=planTilePlacement(tiles,handGuideCounts,anchor,items);
+  const wall = previewWall(tiles, items, point, raycaster.ray.direction);
+  const shown = dropPreview?.wallSlots;
+  // A fast click or a concurrent update must not silently commit an unseen slot.
+  if (wall && (!shown || shown.length !== items.length ||
+      shown.some((slot, i) => slot !== wall.wallSlots[i]))) {
+    dropPreviewDirty = true;
+    showToast('落点已变化，请确认虚线框后再放下', 900);
+    return;
+  }
+  const wallSlots = wall?.wallSlots;
+  const preview = wall || planTilePlacement(tiles, handGuideCounts, anchor, items);
   if (!preview.error && !skillUI.canDrop(preview.handSeat)) return showToast('不可向该手牌区插牌');
   if (held.length === 1) {
-    send({ type: 'RELEASE_TILE', ...items[0] });
+    send({ type: 'RELEASE_TILE', ...items[0], wallSlots });
     return;
   }
   for (const [index, tile] of held.entries()) {
@@ -1805,7 +1848,7 @@ function releaseAtPointer() {
     const mesh = tileMeshes.get(tile.id);
     if (mesh) { mesh.position.set(position.x, tile.position.y, position.z); mesh.quaternion.copy(tileQuaternion(tile)); }
   }
-  send({ type: 'RELEASE_TILES', anchor, tiles: items });
+  send({ type: 'RELEASE_TILES', anchor, tiles: items, wallSlots });
 }
 
 function rotateHeld(direction) {
@@ -1940,6 +1983,10 @@ function animate() {
     const q = mesh.userData.targetQuaternion;
     if (p) mesh.position.lerp(p, alpha);
     if (q) mesh.quaternion.slerp(q, alpha);
+    if (mesh.userData.maskOnLanding && Math.abs(mesh.quaternion.dot(q)) > .9995) {
+      mesh.material[4] = mesh.userData.hiddenFaceMaterial;
+      mesh.userData.maskOnLanding = false;
+    }
   }
   for (const [id, marker] of discardHintMarkers) {
     const mesh = tileMeshes.get(id);
@@ -2117,6 +2164,11 @@ const skillProjection = {
 async function main() {
   initScene();
   tileFactory = await createTileFactory(renderer);
+  // Prepare the shared dashed geometry and shader before the first pickup.
+  dropPreview = makeDropPreview();
+  const slot = new LineSegments2(dropPreview.wallOutline, dropPreview.wallMaterial);
+  slot.computeLineDistances();
+  renderer.compile(slot, camera, scene);
   skillUI=createSkillUI({seat:mySeat,send,expireReveals,players:()=>players,tiles:()=>tiles,project:skillProjection,inform:showToast});
   bindStyleControls();
   bindInteraction(); bindButtons();
@@ -2127,6 +2179,8 @@ async function main() {
     if (dropPreview) {
       dropPreview.outline.dispose();
       dropPreview.outlineMaterial.dispose();
+      dropPreview.wallMaterial.dispose();
+      dropPreview.wallOutline.dispose();
       dropPreview.gap.geometry.dispose();
       dropPreview.gap.material.dispose();
     }

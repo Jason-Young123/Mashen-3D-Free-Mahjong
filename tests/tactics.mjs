@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { setTimeout as pause } from 'node:timers/promises';
 import { WebSocket } from 'ws';
 import { faceId, suits, suitRange } from '../public/assets/skills/catalog.js';
+import { wallPositions } from '../public/src/wall-placement.js';
 import { handPosition } from '../public/src/tile-placement.js';
 const port = 24000 + Math.floor(Math.random() * 13000);
 const child = spawn(process.execPath, ['--import', './tests/deck.mjs', 'server.js'], {
@@ -210,16 +211,22 @@ try {
   }
   console.log('OK green manual windows, rollback and hand privacy');
   const give = hand(c)[0],
-    head = c.map.get('tile-052');
+    head = wallPositions()[3];
   play(c, 6);
   await phase('manual');
   assert.equal(c.state.active.deadline, undefined);
   await reject(d, 'GRAB_TILE', { tileId: 'tile-040' });
   await reject(c, 'GRAB_TILE', { tileId: hand(b)[0] });
   await grab(c, give);
-  c.send('RELEASE_TILE', { tileId: give, yaw: head.yaw, position: head.position, faceUp: false });
+  c.send('RELEASE_TILE', {
+    tileId: give,
+    yaw: head.yaw,
+    position: head.position,
+    faceUp: false,
+    wallSlots: [3],
+  });
   await until(() => peers.every((p) => p.map.get(give).area === 'wall'), 'free hand to wall');
-  assert.equal(c.map.get(give).wallSlot, head.wallSlot);
+  assert.equal(c.map.get(give).wallSlot, 3);
   assert(peers.every((p) => p.map.get(give).concealed));
   await grab(c, 'tile-036');
   await drop(c, 'tile-036', c.s);
@@ -280,6 +287,49 @@ try {
     await phase(null, 6500);
     assert(peers.every((p) => p.state.effect === target));
   }
+  // A new pair replaces the removed slots formerly occupied by tiles 005/022.
+  const [bottom, top] = hand(b);
+  const pos = wallPositions()[4].position;
+  const stale = before[0];
+  await grab(d, stale);
+  await grab(b, bottom);
+  await grab(b, top);
+  const pair = {
+    anchor: pos,
+    wallSlots: [4, 21],
+    tiles: [bottom, top].map((tileId, i) => ({ tileId, position: pos, yaw: 1, faceUp: i === 1 })),
+  };
+  await reject(b, 'RELEASE_TILES', { ...pair, wallSlots: [4, 4] });
+  assert([bottom, top].every((id) => b.map.get(id).heldBy === b.s));
+  b.send('RELEASE_TILES', pair);
+  await until(
+    () => peers.every((p) => [bottom, top].every((id) => p.map.get(id).area === 'wall')),
+    'pair return',
+  );
+  for (const p of peers) {
+    const low = p.map.get(bottom),
+      high = p.map.get(top);
+    assert.equal(low.wallSlot, 4);
+    assert.equal(high.wallSlot, 21);
+    assert.equal(low.value, '?');
+    assert.equal(high.concealed, false);
+    assert.deepEqual(high.position, wallPositions()[21].position);
+    const members = [...p.map.values()].filter((t) => t.area === 'wall');
+    assert.equal(new Set(members.map((t) => t.wallSlot)).size, members.length);
+  }
+  await reject(d, 'RELEASE_TILE', { tileId: stale, wallSlots: [4], yaw: 0, position: pos, faceUp: false });
+  assert.equal(d.map.get(stale).heldBy, d.s);
+  d.send('CANCEL_GRAB', { tileId: stale });
+  await until(() => d.map.get(stale).area === 'table', 'cancel stale return');
+  play(b, 10);
+  await phase('head');
+  confirm(b, { head: top, direction: 1 });
+  await phase('reorder');
+  assert.equal(b.state.preview[0], faceId(b.map.get(top)));
+  assert(!a.state.preview);
+  confirm(b, { order: [0, 1, 2, 3] });
+  await phase(null);
+  console.log('OK mixed returns, slot contention, four-seat visibility and returned head');
   await next();
   assert(peers.every((p) => p.state.effect === null));
   console.log('OK shared wheel, replacement and reset');

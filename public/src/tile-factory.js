@@ -115,15 +115,24 @@ export async function createTileFactory(renderer) {
   const meshes = new Set();
   let faceBrightness = 1;
 
-  function create(tile, { preview = false } = {}) {
+  function selectFace(faceTexture, tile) {
     const index = atlasIndex(tile.type, tile.value);
     const col = index % COLS, row = Math.floor(index / COLS);
-    const faceTexture = atlas.clone();
     faceTexture.offset.set(col / COLS, 1 - (row + 1) / ROWS);
+  }
+
+  function wallMask(tile) {
+    return tile.area === 'wall' || (tile.area === 'held' && tile.fromWall != null);
+  }
+
+  function create(tile, { preview = false } = {}) {
+    const faceTexture = atlas.clone();
+    selectFace(faceTexture, tile);
     faceTexture.repeat.set(1 / COLS, 1 / ROWS);
     faceTexture.needsUpdate = true;
     const faceMaterial = new THREE.MeshStandardMaterial({ map: faceTexture, color: new THREE.Color().setScalar(faceBrightness), roughness: .34, metalness: .02, emissive: '#000000' });
     const hiddenFaceMaterial = tile.concealed ? questionMaterial.clone() : null;
+    if (hiddenFaceMaterial && wallMask(tile)) hiddenFaceMaterial.map = sideTexture;
     const glass = tile.publicFace ? permanentSide : crystalSide;
     const side = tile.crystal ? glass : preview ? previewSideMaterial : sideMaterial;
     if (tile.crystal) {
@@ -159,16 +168,20 @@ export async function createTileFactory(renderer) {
   }
 
   function setConcealed(mesh, concealed) {
-    if (mesh.userData.concealed === concealed) return;
+    const data = mesh.userData, tile = data.state;
+    data.maskOnLanding = false;
+    if (data.concealed !== concealed) mesh.material[4].emissive.set('#000000');
+    // Reuse the geometry, materials and atlas when a face becomes known.
+    // The wall has a plain hidden underside; private hands retain their mask.
     if (concealed) {
-      mesh.userData.hiddenFaceMaterial = questionMaterial.clone();
-      mesh.material[4] = mesh.userData.hiddenFaceMaterial;
+      data.hiddenFaceMaterial ??= questionMaterial.clone();
+      data.hiddenFaceMaterial.map = wallMask(tile) ? sideTexture : questionTexture;
+      mesh.material[4] = data.hiddenFaceMaterial;
     } else {
-      mesh.material[4] = mesh.userData.faceMaterial;
-      mesh.userData.hiddenFaceMaterial?.dispose();
-      mesh.userData.hiddenFaceMaterial = null;
+      if (data.concealed) selectFace(data.faceTexture, tile);
+      mesh.material[4] = data.faceMaterial;
     }
-    mesh.userData.concealed = concealed;
+    data.concealed = concealed;
   }
 
   function setHighlighted(mesh, highlighted) {

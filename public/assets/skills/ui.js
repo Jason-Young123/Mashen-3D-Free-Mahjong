@@ -1,3 +1,4 @@
+import { wallTiles } from '../../src/wall-placement.js';
 import {
   cards,
   canMove,
@@ -206,7 +207,7 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
     if (!state?.dealt) return;
     const canExpose = new Set();
     const sizes = [0, 0, 0, 0],
-      wall = [],
+      wall = wallTiles(tiles(), true),
       covers = [];
     let river = false;
     for (const t of tiles().values()) {
@@ -218,9 +219,6 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
       }
       const pose = t.stackOrigin || t;
       if (pose.area === 'table' && pose.layer > 0) covers.push(pose);
-      if (t.area === 'wall') wall.push(t);
-      else if (t.fromWall != null)
-        wall.push({ ...t, ...t.stackOrigin, area: 'wall', faceUp: false, layer: t.fromWall });
     }
     const opponent = (p, s) => s !== seat && p?.connected && sizes[s] >= 4;
     const others = players().some(opponent);

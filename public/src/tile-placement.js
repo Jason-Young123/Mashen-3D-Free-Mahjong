@@ -186,3 +186,12 @@ export function planTilePlacement(tiles, handCounts, anchor, items) {
   });
   return { handSeat, placements, warning: fits ? '' : '牌身超出桌沿' };
 }
+
+// A loose tile can obstruct a physical slot without becoming a wall member.
+export function blocksSlot(tile, slot) {
+  const p = tile.position, q = slot.position;
+  if (Math.abs(p.y - q.y) >= tileHalfHeight(tile) + TILE_HALF_D - .01 ||
+      Math.abs(p.x - q.x) > 1.4 || Math.abs(p.z - q.z) > 1.4) return false;
+  return intersectionArea(tileFootprint(p.x, p.z, tile.yaw, tile.standing),
+    tileFootprint(q.x, q.z, slot.yaw)) > 1e-5;
+}

@@ -1,3 +1,4 @@
+import { wallPositions, wallTiles, confirmWall } from './public/src/wall-placement.js';
 import { createSkills } from './public/assets/skills/round.js';
 import { canMove, canAccess, riverTile, cancelLocked } from './public/assets/skills/catalog.js';
 import http from 'node:http';
@@ -9,7 +10,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { CHAT_TEXT_LIMIT, QUICK_CHAT_PHRASES } from './public/src/table-chat.js';
 
 import {
-  TILE_W, TILE_H, TILE_D, TABLE_TOP, SEAT_YAW,
+  TILE_H, TILE_D, TABLE_TOP, SEAT_YAW,
   handPosition, finiteTransform, validTablePoint, validTileFootprint, resolveTablePlacement, planTilePlacement,
 } from './public/src/tile-placement.js';
 
@@ -18,7 +19,7 @@ const PUBLIC_DIR = path.join(ROOT, 'public');
 const MODULES_DIR = path.join(ROOT, 'node_modules');
 const PORT = Number.parseInt(process.env.PORT || '8080', 10);
 const SEATS = ['东', '南', '西', '北'];
-const WALL_OFFSET = 7.6, WALL_GAP = TILE_W + 0.015, TILE_HALF_D = TILE_D / 2;
+const TILE_HALF_D = TILE_D / 2;
 const clients = new Set();
 const players = [null, null, null, null];
 let hands = [[], [], [], []];
@@ -51,34 +52,6 @@ function shuffle(array) {
   return array;
 }
 
-function wallPositions() {
-  const sides = [
-    { x: 0, z: WALL_OFFSET, yaw: 0 },
-    { x: -WALL_OFFSET, z: 0, yaw: -Math.PI / 2 },
-    { x: 0, z: -WALL_OFFSET, yaw: Math.PI },
-    { x: WALL_OFFSET, z: 0, yaw: Math.PI / 2 },
-  ];
-  const out = [];
-  for (const side of sides) {
-    for (let layer = 0; layer < 2; layer++) {
-      for (let i = 0; i < 17; i++) {
-        const along = (i - 8) * WALL_GAP;
-        const c = Math.cos(side.yaw), s = Math.sin(side.yaw);
-        out.push({
-          position: {
-            x: side.x + along * c,
-            y: TABLE_TOP + TILE_D / 2 + layer * TILE_D,
-            z: side.z - along * s,
-          },
-          yaw: side.yaw,
-          layer,
-        });
-      }
-    }
-  }
-  return out;
-}
-
 let grabSerial = 0;
 function restorePickups(onlySeat = null) {
   const held = [...tiles.values()].filter(t => t.heldBy != null && (onlySeat == null || t.heldBy === onlySeat));
@@ -96,11 +69,7 @@ function restoredHand(seat) {
 const skills = createSkills({
   online: () => players.flatMap((p,i) => p?.ws.readyState === WebSocket.OPEN ? [i] : []),
   identity:s=>s+':'+players[s]?.sessionId,
-  wall:(includeHeld=false)=>[...tiles.values()].flatMap(t=>{
-    if(t.area==='wall')return [t];
-    if(includeHeld && t.grabOrigin?.area==='wall')return [{...t,...t.grabOrigin}];
-    return [];
-  }),
+  wall: (includeHeld) => wallTiles(tiles, includeHeld),
   covers: () => [...tiles.values()].map(t=>t.grabOrigin ?? t).filter(t=>t.area==='table' && t.layer>0),
   river: () => [...tiles.values()].some(t=>riverTile(t.grabOrigin || t)),
   revealHand,
@@ -188,13 +157,13 @@ function serializeTile(tile, viewerSeat) {
     visible.fromHand=grabOrigin.handSeat;
     if(riverTile(grabOrigin)) visible.fromRiver=true;
     if(grabOrigin.area==='wall')visible.fromWall=grabOrigin.layer;
-    if (grabOrigin.area==='wall' || (grabOrigin.area==='table' && grabOrigin.layer>0)) {
-      const {area,position,yaw,layer,standing} = grabOrigin;
-      visible.stackOrigin = {area,position,yaw,layer,standing};
+    if (grabOrigin.area==='wall' || grabOrigin.area==='table') {
+      const {area,position,yaw,layer,standing,faceUp} = grabOrigin;
+      visible.stackOrigin = {area,position,yaw,layer,standing,faceUp};
     }
   }
   const permanent = tile.publicFace || (tile.area==='wall' && skills.exposed(tile.id,viewerSeat));
-  const concealed = tile.area === 'wall' || (Number.isInteger(tile.hiddenForSeat) && tile.hiddenForSeat !== viewerSeat) ||
+  const concealed = (tile.area === 'wall' && !tile.faceUp) || (Number.isInteger(tile.hiddenForSeat) && tile.hiddenForSeat !== viewerSeat) ||
     (tile.area === 'held' && Number.isInteger(tile.heldBy) && tile.heldBy !== viewerSeat) ||
     (tile.area === 'hand' && tile.standing && tile.handSeat !== viewerSeat);
   // Supply a viewer-specific fallback for local expiry, even if the next
@@ -626,26 +595,23 @@ function handleMessage(ws, message) {
       prepared.push(tile);
     }
 
-    const plan = planTilePlacement(tiles, hands.map((hand) => hand.length), anchor, items);
+    // Only an explicit dashed preview can request a wall return. Recheck the
+    // entire group on the current board before mutating even one tile.
+    const plan = message.wallSlots !== undefined
+      ? confirmWall(tiles, items, message.wallSlots)
+      : planTilePlacement(tiles, hands.map((hand) => hand.length), anchor, items);
+    if (!plan) return reject('牌墙空位已变化，请重新对准虚线框');
     if (plan.error) return send(ws, { type: 'ACTION_REJECTED', action: message.type, message: plan.error });
     if (!canAccess(skills.state,seat,plan.handSeat)) return reject('无法向其他玩家的手牌区插牌');
     const inHand = plan.handSeat >= 0;
     for (const [index, tile] of prepared.entries()) {
       Object.assign(tile, plan.placements[index], {
         heldBy: null,
-        area: inHand ? 'hand' : 'table',
+        area: inHand ? 'hand' : plan.wallSlots ? 'wall' : 'table',
         handSeat: inHand ? plan.handSeat : null,
         hiddenForSeat: inHand ? plan.handSeat : null,
       });
-      if (skills.state.active?.card === 6 && !inHand && !tile.faceUp && tile.layer > 0) {
-        const support = [...tiles.values()].filter(t => t.area === 'wall' && t.layer === tile.layer - 1)
-          .map(t => ({t, distance: Math.hypot(t.position.x - tile.position.x, t.position.z - tile.position.z)}))
-          .sort((a,b) => a.distance - b.distance)[0];
-        if (support && support.distance <= TILE_H / 2) {
-          tile.area = 'wall';
-          tile.wallSlot = support.t.wallSlot;
-        }
-      }
+      if (!plan.wallSlots) delete tile.wallSlot;
       delete tile.grabOrigin;
       if (!inHand || grouped) tile.revision++;
     }

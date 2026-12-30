@@ -1,4 +1,4 @@
-import { cards, faceName, gradeNames } from './catalog.js';
+import { faceName, gradeNames } from './catalog.js';
 
 export const palette = {
   blue: '#1567eb',
@@ -7,18 +7,36 @@ export const palette = {
   purple: '#a03ee9',
   rainbow: '#d55093',
 };
-const sheets = {},
-  covers = new Map(),
-  wilds = new Map();
+// Source rectangles [x, y, width, height] in skill-atlas.png, keyed by card ID.
+// Preserve the original fractional crops. The shared back occupies the bottom right.
+const sources = [
+  [4.8, 4.56, 486.4, 437.76], // 0 顺手牵羊
+  [500.8, 4.56, 486.4, 437.76], // 1 过河拆桥
+  [996.8, 4.56, 486.4, 437.76], // 2 指点迷津
+  [997.45, 450.59, 397.1, 357.39], // 3 给我明牌
+  [9.05, 897.43, 343.9, 351.14], // 4 变废为宝
+  [371.05, 897.43, 343.9, 351.14], // 5 浪里淘沙
+  [1492.8, 4.56, 486.4, 437.76], // 6 容我三思
+  [4.8, 450.56, 486.4, 437.76], // 7 allin！
+  [1493.45, 450.59, 397.1, 357.39], // 8 明察秋毫+
+  [371.05, 1621.43, 343.9, 351.14], // 9 明察秋毫
+  [1095.05, 1621.43, 343.9, 351.14], // 10 夜观天象+
+  [733.05, 1621.43, 343.9, 351.14], // 11 夜观天象
+  [500.8, 450.56, 486.4, 437.76], // 12 运筹帷幄
+  [9.05, 1259.43, 343.9, 351.14], // 13 斗转星移
+  [733.05, 897.43, 343.9, 351.14], // 14 容我三思+
+  [1095.05, 897.43, 343.9, 351.14], // 15 点石成金
+  [371.05, 1259.43, 343.9, 351.14], // 16 知己知彼
+  [733.05, 1259.43, 343.9, 351.14], // 17 知己知彼+
+  [1095.05, 1259.43, 343.9, 351.14], // 18 精挑细选
+  [9.05, 1621.43, 343.9, 351.14], // 19 无中生有
+];
+const covers = new Map(), wilds = new Map();
+let atlas;
 export async function loadFaces() {
-  await Promise.all(
-    ['a', 'b', 'c', 'd'].map(async (id) => {
-      const img = new Image();
-      img.src = '/assets/skills/tiles-' + id + (id === 'd' ? '.png' : '.webp');
-      await img.decode();
-      sheets[id] = img;
-    }),
-  );
+  atlas = new Image();
+  atlas.src = '/assets/skills/skill-atlas.png';
+  await atlas.decode();
 }
 function create(w, h) {
   const canvas = document.createElement('canvas');
@@ -80,30 +98,12 @@ function frame(ctx, quality) {
 }
 function illustration(card) {
   if (covers.has(card.id)) return covers.get(card.id);
-  const ctx = create(480, 552),
-    img = sheets[card.sheet],
-    d = card.sheet === 'd';
-  const cols = d || card.sheet === 'c' ? 3 : 2,
-    rows = d ? 4 : 2;
-  const w = img.width / cols,
-    h = img.height / rows,
-    x = (card.index % cols) * w,
-    y = Math.floor(card.index / cols) * h;
+  const ctx = create(480, 552);
   const tone = palette[card.color];
   ctx.fillStyle = tone;
   ctx.fillRect(0, 0, 480, 552);
   ctx.filter = 'saturate(1.15)';
-  ctx.drawImage(
-    img,
-    x + w * 0.025,
-    y + h * (d ? 0.015 : 0.17),
-    w * 0.95,
-    h * (d ? 0.97 : 0.57),
-    0,
-    119,
-    480,
-    433,
-  );
+  ctx.drawImage(atlas, ...sources[card.id], 0, 119, 480, 433);
   ctx.filter = 'none';
   const header = ctx.createLinearGradient(0, 0, card.color === 'rainbow' ? 480 : 0, 127);
   if (card.color === 'rainbow')

@@ -72,33 +72,17 @@
   background: #101929;
   border-radius: 8% 8% 0 0;
 }
-.skillArt::before,
-.skillBack::before {
-  content: '';
-  display: block;
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 200%;
-  aspect-ratio: 2/3;
-  background: url(tiles-a.webp) center/100% 100%;
-  transform: translate(calc(var(--col) * -50%), calc(var(--row) * -50%));
-}
-.sheet-b::before {
-  background-image: url(tiles-b.webp);
-}
-.sheet-c::before,
-.skillBack::before {
-  background-image: url(tiles-c.webp);
-  width: 300%;
-  aspect-ratio: 1;
-  transform: translate(calc(var(--col) * -100% / 3), calc(var(--row) * -50%));
-}
+/* The 418 × 627 card back shares the lower right corner of the atlas. */
 .skillBack {
   position: absolute;
   inset: 0;
-  --col: 2;
-  --row: 1;
+}
+.skillBack::before {
+  content: '';
+  display: block;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  background: url(skill-atlas.png) right bottom / calc(100% * 1984 / 418) calc(100% * 1978 / 627) no-repeat;
 }
 .skillSlot:hover {
   transform: translateY(-5px) scale(1.23);

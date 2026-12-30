@@ -1,0 +1,690 @@
+/* Shared card typography. All illustrations and title bars are sampled from the same canvas. */
+canvas.skillArt {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 480/552;
+  pointer-events: none;
+  border-radius: 7% 7% 0 0;
+}
+.skillThumb canvas.skillArt {
+  aspect-ratio: 480/552;
+  border-radius: 8%;
+}
+.skillRack {
+  --cw: clamp(42px, 5vw, 74px);
+  --span: calc(var(--cw) * 6 + 20px);
+  gap: 4px;
+  align-items: flex-end;
+  flex-shrink: 0;
+}
+.score-card.me .skillRack .skillSlot {
+  width: var(--cw);
+  container-type: normal;
+}
+.skillRack.packed {
+  width: calc(var(--span) + 10px);
+  gap: 0;
+}
+.skillRack.packed .skillSlot:not(:first-child) {
+  margin-left: calc((var(--span) - var(--cw)) / (var(--n) - 1) - var(--cw));
+}
+.skillSlot .skillThumb {
+  box-shadow: -2px 0 5px #060606b0;
+}
+.skillRack.packed .skillSlot:hover {
+  transform: none;
+  z-index: auto;
+}
+.skillRack.packed .skillSlot:hover .skillPlay {
+  z-index: 18;
+}
+.skillRack .skillPlay {
+  bottom: 96%;
+  padding-bottom: 6px;
+  min-width: 46px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.skillRack .skillSlot:hover .skillThumb {
+  filter: brightness(1.17);
+}
+.skillRack .skillSlot:has(:focus-visible) .skillPlay {
+  visibility: visible;
+  z-index: 50;
+}
+.rackZoom,
+.castSide,
+.castEffect .burstCard,
+.draftList > *,
+.bookCard {
+  padding: 0;
+  color: #2e1c0b;
+  background: #ffe6b9;
+  border: 0;
+  border-radius: 7.9%/4.6%;
+  overflow: hidden;
+  box-shadow: 0 12px 28px #000a;
+}
+.rackZoom,
+.castSide {
+  position: fixed;
+  width: clamp(134px, 21dvh, 214px);
+  z-index: 33;
+  pointer-events: none;
+}
+.rackZoom[hidden],
+.castSide[hidden],
+.cancelTactic[hidden] {
+  display: none;
+}
+/* All card views use the same art-to-caption ratio. Size the lettering
+   against the actual card width, including in the three-card draft. */
+:is(.rackZoom, .castSide, .burstCard, .draftList, .cardDetail) .rules {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  width: 100%;
+  aspect-ratio: 100 / 56;
+  box-sizing: border-box;
+  padding: 0 5%;
+  text-align: center;
+  text-wrap: pretty;
+  white-space: normal;
+  background: linear-gradient(120deg, #f8dfae, #fff2cf, #f8dfae);
+}
+.rules > span {
+  font:
+    800 8.5cqi/1.42 'Microsoft YaHei',
+    sans-serif;
+}
+.cardDetail .rules > span {
+  font-size: 7.75cqi;
+  line-height: 1.48;
+}
+.castSide {
+  z-index: 18;
+  pointer-events: none;
+  width: clamp(102px, 15dvh, 150px);
+}
+.castEffect {
+  z-index: 38;
+}
+.castEffect .burstCard {
+  width: min(50vw, 34dvh, 310px);
+  filter: drop-shadow(0 0 28px var(--tone));
+  animation: enterCard 0.33s ease-out;
+}
+.caster {
+  display: block;
+  padding: 6px 4px;
+  background: #211726;
+  color: #ffe7ac;
+  white-space: nowrap;
+  font-size: 14px;
+}
+@keyframes enterCard {
+  from {
+    opacity: 0.2;
+    transform: translateY(20%) scale(0.6) rotate(-6deg);
+  }
+}
+body.casting :is(.tactic, .skillHud, .wallPins, .globalRule) {
+  visibility: hidden !important;
+  pointer-events: none;
+}
+body:has(.tactic:not([hidden])) .globalRule {
+  visibility: hidden;
+}
+.cardDetail {
+  width: min(90vw, 48dvh, 455px);
+  border: 0;
+  border-radius: 7.9%/4.6%;
+}
+.cardDetail[open] {
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.archiveNav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  background: #271c13;
+  color: #ffd693;
+  padding: 10px;
+  font-size: 13px;
+}
+.archiveNav button,
+.huChoice button,
+.skillBook button:not(.bookCard),
+.cancelTactic {
+  border: 1px solid #e9c88766;
+  background: #443021;
+  color: #ffdfa5;
+  font-weight: 700;
+  border-radius: 7px;
+  cursor: pointer;
+  padding: 7px 11px;
+}
+.huChoice,
+.skillBook {
+  margin: auto;
+  padding: 18px;
+  color: #ffebc4;
+  background: linear-gradient(135deg, #36271b, #181513 65%);
+  border: 1px solid #ffd88698;
+  box-shadow: 0 22px 64px #000a;
+  border-radius: 18px;
+}
+.huChoice::backdrop,
+.skillBook::backdrop {
+  background: #070b0cd6;
+  backdrop-filter: blur(3px);
+}
+.huChoice strong {
+  display: block;
+  margin-bottom: 16px;
+}
+.huChoice button {
+  margin-right: 8px;
+}
+.huChoice button:disabled,
+.archiveNav button:disabled {
+  opacity: 0.35;
+}
+#skillGuide {
+  font: italic 700 15px Georgia;
+  width: 48px;
+  color: #ffe3a3;
+}
+.skillBook[open] {
+  display: flex;
+  flex-direction: column;
+  width: min(94vw, 980px);
+  height: min(90dvh, 840px);
+  padding: 0;
+  overflow: hidden;
+}
+.skillBook header,
+.skillBook nav {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 20px;
+}
+.skillBook h2 {
+  font:
+    900 23px 'Noto Serif CJK SC',
+    serif;
+  margin: 0;
+  letter-spacing: 0.12em;
+}
+.skillBook nav {
+  padding-top: 0;
+  border-bottom: 1px solid #c99e5e4d;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+.skillBook nav button.chosen,
+.tactic button.chosen,
+.moveTools button.chosen {
+  background: #ffd691;
+  color: #382415;
+  box-shadow: 0 0 0 2px #eeb766;
+}
+.bookPages {
+  overflow: auto;
+  padding: 18px 22px;
+  scrollbar-color: #bd904c transparent;
+}
+.bookPages h3 {
+  font-size: 16px;
+  color: #f2ce88;
+  margin: 2px 0 5px;
+}
+.bookPages p {
+  margin: 0 0 16px;
+  font-size: 14px;
+  line-height: 1.75;
+  color: #e1d7c8;
+}
+.bookList {
+  display: grid;
+  gap: 13px;
+}
+.bookEntry {
+  display: grid;
+  grid-template-columns: clamp(116px, 16vw, 148px) minmax(0, 1fr);
+  align-items: center;
+  gap: 22px;
+  padding: 14px 20px 14px 14px;
+  background: linear-gradient(115deg, #ffffff09, #00000019);
+  border: 1px solid #ffd38c35;
+  border-radius: 15px;
+}
+.bookCard {
+  width: 100%;
+  cursor: zoom-in;
+  overflow: hidden;
+  border-radius: 8% / 7%;
+  background: transparent;
+  box-shadow: 0 4px 11px #09060280;
+}
+.bookCard canvas.skillArt {
+  border-radius: 0;
+}
+.bookCard:hover {
+  filter: brightness(1.09);
+}
+.bookInfo {
+  display: grid;
+  grid-template-columns: 4.5em minmax(0, 1fr);
+  align-items: baseline;
+  gap: 7px 14px;
+  margin: 0;
+  text-align: left;
+  line-height: 1.55;
+  font-size: clamp(14px, 1.55vw, 16px);
+}
+.bookInfo dt {
+  color: #d1b68d;
+  font-weight: 600;
+}
+.bookInfo dd {
+  margin: 0;
+  color: #e1d4c1;
+  overflow-wrap: anywhere;
+}
+.bookInfo .description {
+  color: #fff5df;
+  font-weight: 700;
+}
+.bookInfo .grade {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-weight: 800;
+  color: #f0e8d9;
+}
+.bookEntry[data-quality='silver'] .grade {
+  color: #badbff;
+}
+.bookEntry[data-quality='gold'] .grade {
+  color: #ffd56c;
+}
+.bookInfo .copies {
+  font-size: 0.85em;
+  color: #dbc4a2;
+  font-weight: 500;
+  line-height: 1;
+  border: 1px solid #caad764f;
+  border-radius: 9px;
+  padding: 3px 7px;
+}
+.bookEffects {
+  margin-top: 18px;
+  color: #ecd19d;
+}
+.bookEffects summary {
+  cursor: pointer;
+  margin: 10px 0 16px;
+}
+.bookEffects p {
+  margin-bottom: 7px;
+}
+@media (max-width: 650px) {
+  .bookPages {
+    padding: 10px;
+  }
+  .bookEntry {
+    grid-template-columns: clamp(76px, 24vw, 120px) minmax(0, 1fr);
+    gap: 11px;
+    padding: 11px;
+    align-items: start;
+  }
+  .bookInfo {
+    font-size: 13px;
+    grid-template-columns: 1fr;
+    gap: 3px;
+  }
+  .bookInfo dt:not(:first-child) {
+    margin-top: 5px;
+  }
+  .bookInfo dt:first-child {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .bookInfo .grade {
+    grid-column: 1;
+    grid-row: 1;
+    margin-left: 3em;
+  }
+}
+.sampleWild,
+.pickRow,
+.moveTools,
+.moveFoot,
+.blindDraw,
+.draftList {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+}
+.sampleWild {
+  justify-content: flex-start;
+}
+.sampleWild i {
+  width: 54px;
+}
+.movePanel {
+  width: fit-content;
+  min-width: min(310px, 90vw);
+  max-width: min(72vw, 675px);
+  padding: 14px 19px;
+  background: radial-gradient(ellipse at top, #253d30, #102519 70%);
+  border-color: #76d899;
+}
+.movePanel[data-color='blue'] {
+  background: radial-gradient(ellipse at top, #1b3c59, #0a1c36);
+  border-color: #579fea;
+}
+.movePanel.raised {
+  top: 6px;
+  transform: translateX(-50%);
+  max-height: 75dvh;
+}
+.movePanel .tacticHint {
+  margin: 3px 0 13px;
+}
+.pickRow {
+  gap: 5px;
+}
+.pickRow button {
+  position: relative;
+  padding: 2px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  transition: transform 0.13s;
+}
+.pickRow .mahjongGlyph,
+.blindDraw .mahjongGlyph {
+  width: clamp(22px, 2.7vw, 38px);
+}
+.pickRow button.chosen {
+  transform: translateY(-5px);
+}
+.pickRow button.chosen:after {
+  content: '✓';
+  position: absolute;
+  right: -4px;
+  top: -6px;
+  background: #ce8722;
+  color: #fff;
+  border-radius: 12px;
+  width: 17px;
+}
+.movePanel .primarySkill {
+  margin: 0;
+}
+.moveTools:not(:empty),
+.moveFoot {
+  margin-top: 10px;
+}
+.moveStatus {
+  font-weight: 600;
+  display: block;
+  font-size: 12px;
+  margin-top: 10px;
+  color: #f9d391;
+}
+.blindDraw {
+  margin-bottom: 16px;
+}
+.tactic .cancelTactic {
+  margin-left: 7px;
+  margin-top: 8px;
+}
+.danger {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 14px;
+}
+.danger tr + tr {
+  border-top: 1px solid #ecd9b522;
+}
+.danger td {
+  padding: 5px 1px;
+  color: #7ae4b5;
+}
+.danger td:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  color: #fff1cf;
+}
+.danger .dangerYes {
+  background: #b041353d;
+  color: #ff9277;
+  font-weight: bold;
+}
+.danger i {
+  width: 22px;
+}
+.tactic.matrix {
+  width: min(94vw, 590px);
+}
+.matrix th,
+.matrix .primarySkill {
+  position: sticky;
+  background: #2f2119;
+  top: -20px;
+  z-index: 1;
+}
+.matrix .primarySkill {
+  bottom: -12px;
+}
+.skillHud[data-color='purple'] {
+  --signal: #c69bff;
+  background: #311953;
+}
+.score-card[data-cast-color='purple'].skillSource {
+  box-shadow: 0 0 18px #bc65ff;
+}
+.draftPanel,
+.gainPanel {
+  width: min(92vw, 710px);
+  background: radial-gradient(ellipse at top, #512870, #1b102c);
+  border-color: #d1a0ff;
+}
+.draftList {
+  align-items: flex-start;
+  gap: 3%;
+  margin: 12px 0;
+}
+.draftList > * {
+  width: 30%;
+  position: relative;
+}
+.draftList button {
+  border: 0;
+  border-radius: 7.9%/4.6%;
+  padding: 0;
+  background: #ffebc5;
+  color: #28160b;
+}
+.draftList button.chosen {
+  box-shadow:
+    0 0 0 3px #81ffde,
+    0 0 24px #55ffc8ab;
+  transform: translateY(-6px);
+}
+.draftList .gift {
+  animation: gift 0.61s cubic-bezier(0.2, 0.7, 0.3, 1.1) backwards;
+}
+.draftList .gift + .gift {
+  animation-delay: 0.15s;
+}
+.gift .skillBack {
+  position: relative;
+  aspect-ratio: 2/3;
+}
+@keyframes gift {
+  from {
+    opacity: 0;
+    transform: rotateY(90deg) translateY(120px) scale(0.7);
+  }
+}
+body.casting .gift {
+  animation-play-state: paused;
+}
+.tactic.shuffleStage {
+  pointer-events: none;
+  background: none;
+  border: none;
+  box-shadow: none;
+  color: #fff;
+  width: 100vw;
+  height: 100dvh;
+  overflow: hidden;
+}
+.shuffleStage b {
+  position: absolute;
+  top: calc(50% - 119px);
+  left: 50%;
+  transform: translateX(-50%);
+  background: #081d39ed;
+  border: 1px solid #86d8ff;
+  padding: 7px 17px;
+  border-radius: 10px;
+  white-space: nowrap;
+}
+.mixPiece {
+  position: absolute;
+  width: 36px;
+  height: 51px;
+  left: calc(50% - 18px);
+  top: calc(50% - 26px);
+  background: radial-gradient(ellipse, #299478, #064231);
+  box-shadow:
+    0 3px 5px #11251e,
+    0 0 14px #76d9ff;
+  border: 3px solid #fff5ca;
+  border-radius: 6px;
+}
+.mixPiece:after {
+  content: '雀';
+  font: 900 17px/45px serif;
+  color: #ffe9a177;
+}
+.score-card.declared .avatar-wrap:after {
+  content: 'ALL IN';
+  position: absolute;
+  top: -6px;
+  left: -9px;
+  background: #be2027;
+  color: #fff7dc;
+  padding: 1px 5px;
+  font: italic bold 10px Georgia;
+  border: 1px solid #ffcd82;
+  border-radius: 4px;
+  pointer-events: none;
+}
+.action-btn:disabled {
+  opacity: 0.43;
+  filter: grayscale(1);
+  cursor: not-allowed;
+}
+@media (max-width: 1100px) {
+  .skillRack {
+    --cw: clamp(35px, 4.65vw, 51px);
+  }
+}
+@media (max-width: 860px) {
+  .skillRack {
+    --cw: clamp(30px, 5vw, 43px);
+  }
+}
+@media (max-width: 620px) {
+  .skillRack {
+    --cw: clamp(21px, calc((100vw - 202px) / 6), 44px);
+  }
+  .castSide {
+    width: 91px;
+  }
+  .movePanel {
+    max-width: 94vw;
+  }
+  .skillBook nav {
+    gap: 5px;
+    padding-inline: 9px;
+  }
+  .skillBook nav button:not(.bookCard) {
+    padding: 5px;
+    font-size: 12px;
+  }
+  .draftPanel {
+    padding: 13px 7px;
+  }
+}
+@media (max-height: 590px) and (orientation: landscape) {
+  .skillRack {
+    --cw: clamp(24px, 4vw, 39px);
+  }
+  .movePanel {
+    max-width: 70vw;
+  }
+  .castSide {
+    width: 91px;
+  }
+  .cardDetail {
+    width: min(78vw, 55dvh);
+  }
+}
+
+.skillRack.packed .skillSlot:not(:last-child) .skillPlay {
+  left: calc((var(--span) - var(--cw)) / (var(--n) - 1) / 2);
+}
+.skillRack.packed .skillSlot:hover .skillThumb {
+  transform: translateY(-3px);
+}
+.skillRack.packed .skillThumb {
+  transition:
+    transform 0.14s,
+    filter 0.14s;
+}
+@media (max-width: 700px) {
+  .skillRack.packed .skillSlot .skillPlay {
+    min-width: 44px;
+  }
+  .score-card.me .skillRack {
+    --span: calc(var(--cw) * 6 + 5px);
+  }
+}
+
+/* An overlay has no effect on the uniform art/caption ratio or the hit area. */
+.skillFace {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 7.9% / 4.6%;
+}
+.skillFace canvas.skillArt {
+  border-radius: 0;
+}
+.skillFace .qualityTrim {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.skillFace .rules {
+  border-top: 1px solid #6b442b6b;
+}

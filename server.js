@@ -1,3 +1,5 @@
+import {createMoves} from './public/assets/skills/moves.js';
+import {isWinningHand} from './public/src/mahjong-wait.js';
 import { wallPositions, wallTiles, confirmWall } from './public/src/wall-placement.js';
 import { createSkills } from './public/assets/skills/round.js';
 import { canMove, canAccess, riverTile, cancelLocked } from './public/assets/skills/catalog.js';
@@ -71,16 +73,15 @@ const skills = createSkills({
   identity:s=>s+':'+players[s]?.sessionId,
   wall: (includeHeld) => wallTiles(tiles, includeHeld),
   covers: () => [...tiles.values()].map(t=>t.grabOrigin ?? t).filter(t=>t.area==='table' && t.layer>0),
-  river: () => [...tiles.values()].some(t=>riverTile(t.grabOrigin || t)),
-  revealHand,
-  pickup:(s,id)=>handleMessage(players[s].ws,{type:'GRAB_TILE',tileId:id,epoch:skills.state.epoch}),
+  testEast:process.env.MASHEN_TEST_EAST !== '0',
+  move:createMoves({board:()=>tiles,hands:()=>hands,layout:layoutHand,update:broadcastTiles,depart:id=>skills.onPickup(id)}),
   privateTiles:(s,selected)=>send(players[s]?.ws,{type:'TILES_UPDATE',tiles:selected.map(t=>serializeTile(t,s)),waitRemainingCounts:getWaitRemainingCounts(s)}),
   hand: s => hands[s], tile: id => tiles.get(id), shuffle, restore:restorePickups,
   restoredHand, restoredSize: s => restoredHand(s).length,
   publish: (s,msg) => send(players[s]?.ws,msg), updateTiles:broadcastTiles,
   notice: (s,message) => send(players[s]?.ws,{type:'NOTICE',message}),
 });
-// Both the reveal button and allin lay the standing hand flat on the table.
+// Only the explicit reveal button lays hands flat.
 function revealHand(seat) {
   const handIds = [...hands[seat]];
   hands[seat] = [];
@@ -90,6 +91,7 @@ function revealHand(seat) {
     if (!tile || tile.heldBy !== null || tile.area !== 'hand' || tile.handSeat !== seat) continue;
     tile.heldBy = null;
     tile.area = 'table';
+    delete tile.allinDraw;
     tile.handSeat = null;
     tile.hiddenForSeat = null;
     tile.standing = false;
@@ -152,7 +154,7 @@ function seatPlayers() {
 }
 
 function serializeTile(tile, viewerSeat) {
-  const { grabOrigin, hiddenForSeat, ...visible } = tile;
+  const { grabOrigin, hiddenForSeat, originalValue, allinDraw, ...visible } = tile;
   if(grabOrigin){
     visible.fromHand=grabOrigin.handSeat;
     if(riverTile(grabOrigin)) visible.fromRiver=true;
@@ -161,6 +163,11 @@ function serializeTile(tile, viewerSeat) {
       const {area,position,yaw,layer,standing,faceUp} = grabOrigin;
       visible.stackOrigin = {area,position,yaw,layer,standing,faceUp};
     }
+  }
+  const owner=tile.handSeat??grabOrigin?.handSeat;
+  if(owner!=null&&skills.state.allin[owner]){
+    delete visible.openUntil;delete visible.openSeat;
+    return {...visible,allin:true,crystal:true,concealed:false};
   }
   const permanent = tile.publicFace || (tile.area==='wall' && skills.exposed(tile.id,viewerSeat));
   const concealed = (tile.area === 'wall' && !tile.faceUp) || (Number.isInteger(tile.hiddenForSeat) && tile.hiddenForSeat !== viewerSeat) ||
@@ -175,11 +182,13 @@ function serializeTile(tile, viewerSeat) {
   delete visible.openUntil;
   delete visible.openSeat;
   if(permanent) return {...visible, concealed:false, crystal:true};
+  if (concealed) delete visible.wild;
   if (concealed) return { ...visible, type: 'unknown', value: '?', concealed: true };
   return { ...visible, concealed: false };
 }
 
 function waitTileIndex(tile) {
+  if(tile.wild)tile={...tile,value:tile.originalValue};
   const value = Number(tile.value);
   if (tile.type === 'tiao' && Number.isInteger(value) && value >= 1 && value <= 9) return value - 1;
   if (tile.type === 'tong' && Number.isInteger(value) && value >= 1 && value <= 9) return value + 8;
@@ -195,7 +204,7 @@ function waitTileIndex(tile) {
 function getWaitRemainingCounts(viewerSeat) {
   const counts = Array(34).fill(0);
   for (const tile of tiles.values()) {
-    if (tile.publicFace || tile.openUntil > Date.now() || skills.exposed(tile.id,viewerSeat)) continue;
+    if (skills.state.allin[tile.handSeat??tile.grabOrigin?.handSeat] || tile.publicFace || tile.openUntil > Date.now() || skills.exposed(tile.id,viewerSeat)) continue;
     const faceDown = tile.faceUp === false && tile.area !== 'hand' && tile.area !== 'held';
     const opponentHand = tile.area === 'hand' && tile.standing && Number.isInteger(tile.handSeat) && tile.handSeat !== viewerSeat;
     const opponentHeld = tile.area === 'held' && Number.isInteger(tile.heldBy) && tile.heldBy !== viewerSeat;
@@ -443,8 +452,7 @@ function handleMessage(ws, message) {
   }
 
   const reject = messageText => send(ws, { type:'ACTION_REJECTED', action:message.type, tileId:message.tileId, message:messageText });
-  if (skills.state.active && ['NEXT_ROUND_REQUEST','NEXT_ROUND_CONFIRM','SCORE_CHANGE','SCORE_DELTA',
-    'TOGGLE_DEALER','ROLL_DICE','PLAYER_ACTION','SOCIAL_INTERACTION','EMOJI_REACTION'].includes(message.type))
+  if (skills.state.active && ['PLAYER_ACTION','TOGGLE_DEALER','ROLL_DICE','NEXT_ROUND_REQUEST','NEXT_ROUND_CONFIRM'].includes(message.type))
     return reject('请等待技能完成');
   if (pendingNextRound && message.type === 'SKILL_PLAY') return reject('请先完成下一局表决');
   if (message.type === 'NEXT_ROUND_REQUEST') {
@@ -497,11 +505,8 @@ function handleMessage(ws, message) {
     const tile = tiles.get(String(message.tileId));
     if (!tile || tile.heldBy !== null) return send(ws, { type: 'ACTION_REJECTED', action: 'GRAB_TILE', tileId: String(message.tileId), message: '这张牌正在被其他玩家操作或不存在' });
     if (!canAccess(skills.state,seat,tile.handSeat)) return reject('无法拾取其他玩家的手牌');
-    const action=skills.state.active;
-    if (action?.phase==='act' && tile.handSeat===action.target && tile.id!==action.picked)
-      return reject('只能拿取本次选中的手牌');
-    if (skills.state.active?.phase === 'draw' && tile.handSeat !== seat && tile.area !== 'wall')
-      return reject('补摸时只能操作自己的手牌和牌堆');
+    if(tile.handSeat===seat&&skills.state.allin[seat]&&(hands[seat].length%3!==2||(!tile.allinDraw&&hands[seat].some(k=>tiles.get(k).allinDraw))))
+      return reject('allin 已锁定听口，只能摸打或明牌');
     const heldCount = [...tiles.values()].filter((item) => item.heldBy === seat).length;
     if (heldCount >= 4) return send(ws, { type: 'ACTION_REJECTED', action: 'GRAB_TILE', tileId: tile.id, message: '最多同时拾取 4 张牌' });
     const handIndex = Number.isInteger(tile.handSeat) ? hands[tile.handSeat].indexOf(tile.id) : -1;
@@ -604,6 +609,12 @@ function handleMessage(ws, message) {
     if (plan.error) return send(ws, { type: 'ACTION_REJECTED', action: message.type, message: plan.error });
     if (!canAccess(skills.state,seat,plan.handSeat)) return reject('无法向其他玩家的手牌区插牌');
     const inHand = plan.handSeat >= 0;
+    if(inHand&&skills.state.allin[seat]){
+      const prospective=hands[seat].map(id=>tiles.get(id)).concat(prepared);
+      if(prepared.length!==1||prepared[0].wild||(!isWinningHand(prospective)&&prepared[0].grabOrigin?.handSeat!==seat))
+        return reject('allin 已锁定听口，请直接打出摸到的牌');
+    }
+    const discarded=!inHand&&!plan.wallSlots&&items.some(item=>item.faceUp);
     for (const [index, tile] of prepared.entries()) {
       Object.assign(tile, plan.placements[index], {
         heldBy: null,
@@ -611,6 +622,10 @@ function handleMessage(ws, message) {
         handSeat: inHand ? plan.handSeat : null,
         hiddenForSeat: inHand ? plan.handSeat : null,
       });
+      if (!inHand) delete tile.allinDraw;
+      else if (skills.state.allin[seat] && tile.grabOrigin?.handSeat !== seat) tile.allinDraw=true;
+      delete tile.safeDiscard;delete tile.riverSeat;
+      if(discarded&&tile.faceUp)tile.riverSeat=seat;
       if (!plan.wallSlots) delete tile.wallSlot;
       delete tile.grabOrigin;
       if (!inHand || grouped) tile.revision++;
@@ -621,6 +636,7 @@ function handleMessage(ws, message) {
       layoutHand(plan.handSeat, changed);
     }
     broadcastTiles(changed);
+    if(discarded)skills.discard();
     return;
   }
 
@@ -646,6 +662,7 @@ function handleMessage(ws, message) {
       if (!left || !right) return left ? -1 : right ? 1 : 0;
       const leftOrder = suitOrder[left.type] ?? 99, rightOrder = suitOrder[right.type] ?? 99;
       if (leftOrder !== rightOrder) return leftOrder - rightOrder;
+      if (left.wild || right.wild) return Number(!!left.wild)-Number(!!right.wild);
       if (left.type === 'feng') return honorOrder.indexOf(left.value) - honorOrder.indexOf(right.value);
       return Number(left.value) - Number(right.value);
     });
@@ -705,7 +722,10 @@ function handleMessage(ws, message) {
   if (message.type === 'PLAYER_ACTION') {
     const action = String(message.action || '');
     if (!['chi', 'penggang', 'hu'].includes(action)) return;
-    broadcast({ type: 'PLAYER_ACTION', seat, action });
+    if(action==='hu'){
+      if(!message.selfDraw&&(skills.state.safe||skills.state.effect===9))return reject('当前只能自摸，技能丢弃的牌不可点炮');
+    }else if(skills.state.allin[seat])return reject('allin 状态不可改变听口');
+    broadcast({ type: 'PLAYER_ACTION', seat, action:action==='hu'&&message.selfDraw?(skills.state.allin[seat]?'double':'self'):action });
     return;
   }
 
@@ -847,6 +867,6 @@ server.once('close', () => clearInterval(heartbeat));
 server.listen(PORT, '0.0.0.0', () => {
   console.log('麻神 · 3D Free Mahjong 已启动');
   console.log(`本机: http://localhost:${PORT}`);
-  console.log(`局域网: http://<你的局域网IP>:${PORT}`);
+  console.log(`局域网: http://43.143.108.152:${PORT}`);
   console.log('WebSocket: /ws');
 });

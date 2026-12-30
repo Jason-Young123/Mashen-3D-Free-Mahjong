@@ -1,4 +1,6 @@
-import { stacks, wallHead } from './wall.js';
+import { paintTile, full } from './faces.js';
+import { faceId, riverTile, skillHand } from './catalog.js';
+import { stacks, wallHead, planCycle } from './wall.js';
 import { rules, cards, faceName, suitNames } from './catalog.js';
 
 function el(parent, tag, cls, text) {
@@ -16,8 +18,7 @@ function button(parent, text, run, cls = '') {
 }
 function tileArt(parent, id) {
   const icon = el(parent, 'i', 'mahjongGlyph');
-  icon.style.backgroundPosition = ((id % 9) / 8) * 100 + '% ' + (Math.floor(id / 9) / 3) * 100 + '%';
-  icon.title = faceName(id);
+  paintTile(icon, id);
 }
 function panel(cls) {
   const p = el(document.body, 'section', 'tactic ' + cls);
@@ -36,23 +37,28 @@ export function createTactics({ seat, tiles, project, event, inform, label }) {
   const banner = el(document.body, 'div', 'globalRule');
   banner.hidden = true;
   const marks = el(document.body, 'div', 'wallPins');
-  let active, epoch, ruleId, pins = [], selectHead;
+  let active,
+    epoch,
+    ruleId,
+    pins = [],
+    selectHead;
   function prepare(cls = 'orangePanel') {
+    delete panelNode.dataset.color;
     panelNode.className = 'tactic ' + cls;
     panelNode.hidden = false;
   }
-  function launchQuery() {
+  function launchQuery(wild) {
     prepare();
     const exact = active.card === 8;
     makeHeader(
       panelNode,
       cards[active.card].name,
-      exact ? '点选牌名，查询其他三家的立起手牌' : '点选花色，查看其他三家的持牌数量范围',
+      exact ? '点选牌名，查询各家手牌及牌墙' : '点选花色，查看其他三家的准确张数',
     );
     const grid = el(panelNode, 'div', exact ? 'faceChoice' : 'suitChoice');
     const select = (index) => event('SKILL_CONFIRM', { index });
     if (exact) {
-      for (let i = 0; i < 34; i++) {
+      for (let i = 0; i < (wild ? 38 : 34); i++) {
         const b = button(grid, '', () => select(i));
         b.setAttribute('aria-label', faceName(i));
         tileArt(b, i);
@@ -68,15 +74,257 @@ export function createTactics({ seat, tiles, project, event, inform, label }) {
   function answer(m) {
     report.replaceChildren();
     report.hidden = false;
-    const item = m.card === 8 ? faceName(m.index) : suitNames[m.index];
-    makeHeader(report, cards[m.card].name, '仅你可见 · 查看后请确认');
-    el(report, 'h2', '', item);
-    for (const row of m.rows) {
-      const line = el(report, 'div', 'answerRow');
-      el(line, 'span', '', label(row.seat));
-      el(line, 'b', /^(有|[147])/.test(row.answer) ? 'answerYes' : '', row.answer);
+    report.classList.toggle('matrix', m.card === 17);
+    makeHeader(report, cards[m.card].name, '仅你可见 · 本次查询快照');
+    if (m.card === 17) {
+      const table = el(report, 'table', 'danger');
+      const row = el(table, 'tr', '');
+      el(row, 'th', '', '手牌');
+      for (const r of m.rows) el(row, 'th', '', label(r.seat));
+      m.faces.forEach((face, i) => {
+        const tr = el(table, 'tr', '');
+        const name = el(tr, 'td', '');
+        tileArt(name, face);
+        el(name, 'span', '', faceName(face));
+        for (const r of m.rows)
+          el(tr, 'td', r.risk?.[i] ? 'dangerYes' : '', !r.risk ? '/' : r.risk[i] ? '点炮' : '安全');
+      });
+    } else {
+      if (m.index != null) el(report, 'h2', '', m.card === 8 ? faceName(m.index) : suitNames[m.index]);
+      for (const r of m.rows) {
+        const line = el(report, 'div', 'answerRow');
+        el(line, 'span', '', r.seat < 0 ? '牌墙' : label(r.seat));
+        el(line, 'b', /^(有|听|[1-9])/.test(r.answer) ? 'answerYes' : '', r.answer);
+      }
     }
     button(report, '确认完成', () => event('SKILL_CLOSE'), 'primarySkill');
+  }
+
+  function chooseTiles(next) {
+    const a = active,
+      k = a.card,
+      swap = k === 13,
+      river = k === 5,
+      give = k === 0,
+      draw = k === 1;
+    const locked = next.submitted?.includes(seat);
+    const all = [...tiles().values()],
+      groups = stacks(all);
+    const needsWall = [1, 4, 6, 14].includes(k);
+    const limit = swap ? 2 : k === 4 ? Math.min(3, groups.flat().length) : 1;
+    let held = all.filter((t) => t.handSeat === seat && t.standing);
+    const along = (t) => [-t.position.z, t.position.x, t.position.z, -t.position.x][seat];
+    if ([5, 6, 14, 15].includes(k)) held = skillHand(k, held);
+    else held.sort((a, b) => along(a) - along(b));
+    const selected = new Set(next.locked || []);
+    let head,
+      source,
+      slot,
+      dir = 1;
+    prepare('movePanel');
+    panelNode.dataset.color = cards[k].color;
+    const hint = draw
+      ? '点击牌墙顶面指定补摸牌'
+      : give
+        ? '选择交给对方的手牌'
+        : swap
+          ? '选择 1～2 张，所有人确认后随机互换'
+          : river
+            ? '选择 1 张手牌和 1 张己方或友方河牌'
+            : k === 15
+              ? '选择 1 张普通手牌点化'
+              : k === 14
+                ? '选手牌，再点牌墙指定一墩和层位'
+                : k === 6
+                  ? '选手牌和牌头，末尾一张为牌底'
+                  : '选择 1～' + limit + ' 张手牌，再点牌墙指定牌头';
+    makeHeader(panelNode, cards[k].name, hint);
+    if (give) {
+      const r = el(panelNode, 'div', 'blindDraw', '随机抽中　');
+      tileArt(r, next.drawn);
+      el(r, 'b', '', faceName(next.drawn));
+    }
+    const row = el(panelNode, 'div', 'pickRow');
+    const controls = new Map();
+    function pickHand(id) {
+      if (locked) return;
+      if (selected.has(id)) selected.delete(id);
+      else {
+        if (limit === 1) selected.clear();
+        if (selected.size >= limit) return inform('最多选择 ' + limit + ' 张');
+        selected.add(id);
+      }
+      refresh();
+    }
+    if (!draw)
+      for (const t of held) {
+        const b = button(row, '', () => pickHand(t.id));
+        b.dataset.tile = t.id;
+        b.setAttribute('aria-label', faceName(faceId(t)));
+        b.disabled = locked || (k === 15 && t.wild);
+        tileArt(b, faceId(t));
+        controls.set(t.id, b);
+      }
+    const tools = el(panelNode, 'div', 'moveTools');
+    const status = el(panelNode, 'span', 'moveStatus');
+    const footer = el(panelNode, 'div', 'moveFoot');
+    if (a.phase === 'select') button(footer, '取消', () => event('SKILL_CANCEL'));
+    const ok = button(
+      footer,
+      draw ? '确认补摸' : give ? '确认交换' : swap ? '确认换牌' : '确认发动',
+      () => event('SKILL_CONFIRM', { ids: [...selected], head, direction: dir, slot, river: source }),
+      'primarySkill',
+    );
+    if (needsWall || river) button(footer, '移开面板', () => panelNode.classList.toggle('raised'));
+    function refresh() {
+      for (const [id, b] of controls) b.classList.toggle('chosen', selected.has(id));
+      const group = groups.find((g) => g[0].id === head);
+      tools.replaceChildren();
+      const cycle = k === 6 && group ? planCycle(tiles(), head, dir) : null;
+      let pins = [];
+      if (needsWall) {
+        if (draw)
+          button(tools, '下一墩', () => {
+            const n = (groups.indexOf(group) + 1) % groups.length;
+            head = groups[n][0].id;
+            refresh();
+          });
+        if (k === 4 || k === 6)
+          button(tools, dir === 1 ? '逆时针 ↺' : '顺时针 ↻', () => {
+            dir *= -1;
+            refresh();
+          });
+        if (k === 14 && group)
+          for (const t of group)
+            button(
+              tools,
+              t.layer ? '上层' : '下层',
+              () => {
+                slot = t.id;
+                refresh();
+              },
+              slot === t.id ? 'chosen' : '',
+            );
+        if (group) {
+          if (k === 14) pins = [tiles().get(slot)];
+          else if (k === 6) {
+            pins = [group[0]];
+            if (cycle.tail && cycle.tail !== group[0]) pins.push(cycle.tail);
+          } else pins = wallHead(groups, head, dir).slice(0, Math.max(1, selected.size));
+        }
+      }
+      if (river && source) pins = [tiles().get(source)];
+      displayPins(pins);
+      ok.disabled =
+        !!cycle?.error || locked || (!draw && !selected.size) || (needsWall && !group) || (river && !source);
+      if (swap) {
+        ok.textContent = locked ? '已确认' : '确认换牌';
+        status.textContent =
+          (locked ? '等待其他玩家 · ' : '') + next.submitted.length + ' / ' + a.targets.length + ' 已确认';
+      } else if (river)
+        status.textContent = source ? '取回 ' + faceName(faceId(tiles().get(source))) : '请点击桌面上的河牌';
+      else if (needsWall)
+        status.textContent = group
+          ? k === 6
+            ? cycle.error ||
+              (cycle.tail === group[0]
+                ? '仅剩 1 张 · 原位替换'
+                : '① 牌头 · ② 牌底 · ' + (cycle.extend ? '向前延伸一墩' : '叠放至牌头'))
+            : k === 14
+              ? '已指定交换位置'
+              : '已指定 ' + pins.length + ' 张'
+          : '等待点选牌墙';
+      else
+        status.textContent = selected.size
+          ? '已选 ' + faceName(faceId(tiles().get([...selected][0])))
+          : '请选择手牌';
+    }
+    selectHead = (id) => {
+      if (locked) return;
+      if (controls.has(id)) {
+        if (!controls.get(id).disabled) pickHand(id);
+        return;
+      }
+      const t = tiles().get(id);
+      if (river && riverTile(t)) {
+        source = id;
+        refresh();
+        return;
+      }
+      if (needsWall) {
+        const g = groups.find((g) => g.some((t) => t.id === id));
+        if (g) {
+          head = g[0].id;
+          slot = id;
+          refresh();
+          return;
+        }
+      }
+      inform(hint);
+    };
+    refresh();
+  }
+
+  function draft(next) {
+    prepare('draftPanel');
+    makeHeader(panelNode, '精挑细选', '仅你可见 · 选取一张，其余洗回牌池');
+    const list = el(panelNode, 'div', 'draftList');
+    let picked = null;
+    next.draft.forEach((id, i) => {
+      const b = button(list, '', () => {
+        picked = i;
+        [...list.children].forEach((v, j) => v.classList.toggle('chosen', i === j));
+        go.disabled = false;
+      });
+      full(cards[id], b);
+    });
+    const go = button(
+      panelNode,
+      '确定加入',
+      () => event('SKILL_CONFIRM', { index: picked }),
+      'primarySkill',
+    );
+    go.disabled = true;
+  }
+  function gain(next) {
+    prepare('gainPanel');
+    makeHeader(panelNode, '无中生有', next.gained ? '已加入技能槽' : '获得两张技能牌');
+    const list = el(panelNode, 'div', 'draftList');
+    for (const id of next.gained || [null, null]) {
+      const c = el(list, 'div', 'gift');
+      if (id == null) el(c, 'i', 'skillBack');
+      else full(cards[id], c);
+    }
+  }
+  function shuffleFX(a, now) {
+    prepare('shuffleStage');
+    el(panelNode, 'b', '', '斗转星移　·　洗牌交换');
+    const origins = [];
+    a.targets.forEach((s, i) => {
+      const r = document.querySelector('.score-card[data-seat="' + s + '"]').getBoundingClientRect();
+      for (let j = 0; j < a.counts[i]; j++)
+        origins.push([r.x + r.width / 2 - innerWidth / 2 + j * 24, r.y + r.height / 2 - innerHeight / 2]);
+    });
+    origins.forEach(([x, y], i) => {
+      const t = el(panelNode, 'i', 'mixPiece');
+      const angle = (i * 2 * Math.PI) / origins.length;
+      const pos = (a, b, r) => 'translate(' + a + 'px,' + b + 'px) rotate(' + r + 'deg)';
+      const [u, v] = origins[(i + Math.floor(origins.length / 2)) % origins.length];
+      const anim = t.animate(
+        [
+          { transform: pos(x, y, 0), opacity: 0 },
+          { transform: pos(x * 0.65, y * 0.65, 20), opacity: 1, offset: 0.12 },
+          ...[0, 1, 2, 3, 4, 5, 6].map((j) => ({
+            transform: pos(Math.cos(angle + j) * 82, Math.sin(angle + j) * 55, j * 60 + i * 30),
+            offset: 0.25 + j * 0.08,
+            opacity: 1,
+          })),
+          { transform: pos(u, v, 720), opacity: 0 },
+        ],
+        { duration: 1860, fill: 'both', easing: 'ease-in-out' },
+      );
+      anim.currentTime = Math.max(0, now - a.started);
+    });
   }
   function displayPins(list) {
     marks.replaceChildren();
@@ -84,8 +332,12 @@ export function createTactics({ seat, tiles, project, event, inform, label }) {
   }
   function watch() {
     const groups = stacks(tiles().values());
-    const count = Math.min(4, groups.reduce((n, stack) => n + stack.length, 0));
-    let head = null, direction = 1;
+    const count = Math.min(
+      4,
+      groups.reduce((n, stack) => n + stack.length, 0),
+    );
+    let head = null,
+      direction = 1;
     prepare('watchPanel');
     makeHeader(panelNode, cards[active.card].name, '点击牌墙顶面指定牌头，按编号查看，先上后下');
     const tools = el(panelNode, 'div', 'watchTools');
@@ -115,7 +367,7 @@ export function createTactics({ seat, tiles, project, event, inform, label }) {
   }
   function sortPreview(preview) {
     prepare();
-    makeHeader(panelNode, '夜观天象1', '仅你可见 · 拖动牌面调整顺序，最左侧为牌头。');
+    makeHeader(panelNode, '夜观天象+', '仅你可见 · 拖动牌面调整顺序，最左侧为牌头。');
     const row = el(panelNode, 'div', 'tileOrder');
     let order = preview.map((_, i) => i);
     let drag = null;
@@ -252,7 +504,20 @@ export function createTactics({ seat, tiles, project, event, inform, label }) {
       banner.hidden = ruleId == null;
       if (!banner.hidden) banner.textContent = rules[ruleId];
     }
-    if (!reset && epoch === next.epoch && active?.phase === next.active?.phase) return;
+    if (!reset && epoch === next.epoch && active?.phase === next.active?.phase) {
+      if (active?.phase === 'swap' && active.targets.includes(seat)) {
+        if (next.submitted.includes(seat) && !panelNode.dataset.locked) {
+          panelNode.replaceChildren();
+          chooseTiles(next);
+          panelNode.dataset.locked = '1';
+        }
+        const status = panelNode.querySelector('.moveStatus');
+        if (status)
+          status.textContent = next.submitted.length + ' / ' + next.active.targets.length + ' 已确认';
+      }
+      return;
+    }
+    delete panelNode.dataset.locked;
     const prior = active;
     selectHead = null;
     displayPins([]);
@@ -275,12 +540,26 @@ export function createTactics({ seat, tiles, project, event, inform, label }) {
       return;
     }
     if (active.phase === 'spin') return wheel(active, next.now);
+    if (active.phase === 'shuffle') return shuffleFX(active, next.now);
+    if (active.phase === 'swap') {
+      if (active.targets.includes(seat)) chooseTiles(next);
+      return;
+    }
+    if (active.phase === 'gain') return gain(next);
+    if (active.phase === 'draw') {
+      if (active.target === seat) chooseTiles(next);
+      return;
+    }
     if (active.actor !== seat) return;
-    if (active.phase === 'query') launchQuery();
+    if (active.phase === 'draft') draft(next);
+    if (active.phase === 'select' || active.phase === 'give') chooseTiles(next);
+    if (active.phase === 'query') launchQuery(next.wild);
     if (active.phase === 'report' && next.answer) answer(next.answer);
     if (active.phase === 'rules') chooseRules();
     if (active.phase === 'head') watch();
     if (active.phase === 'reorder') sortPreview(next.preview);
+    if (['query', 'head', 'rules'].includes(active.phase))
+      button(panelNode, '取消', () => event('SKILL_CANCEL'), 'cancelTactic');
   }
   function frame() {
     if (!banner.hidden) {

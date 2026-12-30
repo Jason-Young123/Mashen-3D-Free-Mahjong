@@ -38,6 +38,13 @@ export function wallPosition(slot) {
 const lower = slots
   .flatMap((s, i) => (s.layer === 0 ? [i] : []))
   .sort((a, b) => wallPosition(a) - wallPosition(b));
+// Read poses from the same physical ring used by manual wall snapping.
+export function wallSlotAt(index, layer) {
+  const base = lower[((index % lower.length) + lower.length) % lower.length];
+  const wallSlot = base + layer * WIDTH;
+  const pose = slots[wallSlot];
+  return { wallSlot, layer, position: { ...pose.position }, yaw: pose.yaw, depthBias: 0 };
+}
 const baseOf = (id) => (id % SIDE < WIDTH ? id : id - WIDTH);
 export function isWallTile(tile) {
   return tile.area === 'wall' && Number.isInteger(tile.wallSlot) && !!slots[tile.wallSlot];

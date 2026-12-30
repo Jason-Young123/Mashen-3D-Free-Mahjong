@@ -175,13 +175,6 @@ dialog.cardDetail[open] {
   line-height: 1.6;
   border-top: 2px solid #c28935;
 }
-.cardDetail small {
-  display: block;
-  font-size: 13px;
-  font-weight: 500;
-  margin-top: 10px;
-  color: #704c25;
-}
 /* Elevate the stacking context, not just the child popover. */
 .bottom-utility-buttons:has(#stylePanelToggle[aria-expanded='true']) {
   z-index: 46;

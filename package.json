@@ -1,11 +1,13 @@
 {
   "name": "mashen-3d-free-mahjong",
-  "version": "1.0.0",
+  "version": "6.0.3",
   "private": true,
   "type": "module",
   "description": "麻神 · 3D Free Mahjong — a four-player shared 3D mahjong table for free-form play",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "start:normal": "node start-normal.js",
+    "test": "node --test tests/clock.mjs tests/lighting.mjs tests/tactics.mjs tests/wall.mjs tests/cycle.mjs && node tests/skills.mjs"
   },
   "dependencies": {
     "three": "~0.180.0",

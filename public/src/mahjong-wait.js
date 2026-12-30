@@ -21,121 +21,123 @@ function indexToTile(index, remaining) {
   return { type: 'feng', value: HONORS[index - 27], atlasIndex: index, remaining };
 }
 
-function makeCounts(handTiles) {
-  const counts = new Uint8Array(TILE_TYPES);
-  for (const tile of handTiles) {
-    const index = tileToIndex(tile);
-    if (index < 0) return null;
-    counts[index]++;
-    if (counts[index] > 4) return null;
-  }
-  return counts;
-}
-
-function canFormMelds(counts, meldsLeft) {
-  const memo = new Map();
-
-  function dfs(left) {
-    let i = 0;
-    while (i < TILE_TYPES && counts[i] === 0) i++;
-
-    if (i === TILE_TYPES) return left === 0;
-    if (left === 0) return false;
-
-    const key = `${left}|${counts.join(',')}`;
-    if (memo.has(key)) return memo.get(key);
-
-    let valid = false;
-
-    if (counts[i] >= 3) {
-      counts[i] -= 3;
-      valid = dfs(left - 1);
-      counts[i] += 3;
+// A suit is independent of the other three. Its length fixes whether it
+// must provide the pair. Enumerate only the missing faces in this suit.
+const solved = new Map();
+function solve(group) {
+  const { c, w } = group,
+    n = c.length;
+  const key = w + ':' + c.join(',');
+  if (solved.has(key)) return solved.get(key);
+  const total = c.reduce((a, b) => a + b, w);
+  const needPair = total % 3 === 2;
+  let standard = false,
+    pairs = false;
+  function meld() {
+    const i = c.findIndex((v) => v);
+    if (i < 0) return true;
+    if (c[i] >= 3) {
+      c[i] -= 3;
+      const ok = meld();
+      c[i] += 3;
+      if (ok) return true;
     }
-
-    if (!valid && i < 27 && i % 9 <= 6 &&
-        counts[i + 1] > 0 && counts[i + 2] > 0) {
-      counts[i]--;
-      counts[i + 1]--;
-      counts[i + 2]--;
-
-      valid = dfs(left - 1);
-
-      counts[i]++;
-      counts[i + 1]++;
-      counts[i + 2]++;
+    if (n !== 9 || i > 6 || !c[i + 1] || !c[i + 2]) return false;
+    c[i]--;
+    c[i + 1]--;
+    c[i + 2]--;
+    const ok = meld();
+    c[i]++;
+    c[i + 1]++;
+    c[i + 2]++;
+    return ok;
+  }
+  function assign(left, start) {
+    if (left) {
+      for (let i = start; i < n; i++) {
+        c[i]++;
+        assign(left - 1, i);
+        c[i]--;
+        if ((standard || total % 3 === 1) && (pairs || total % 2)) break;
+      }
+      return;
     }
-
-    memo.set(key, valid);
-    return valid;
+    if (!pairs) pairs = c.every((v) => !(v % 2));
+    if (standard || total % 3 === 1) return;
+    if (!needPair) {
+      standard = meld();
+      return;
+    }
+    for (let i = 0; i < n && !standard; i++)
+      if (c[i] >= 2) {
+        c[i] -= 2;
+        standard = meld();
+        c[i] += 2;
+      }
   }
-
-  return dfs(meldsLeft);
+  assign(w, 0);
+  if (solved.size >= 8192) solved.clear();
+  const result = { standard, pairs, needPair };
+  solved.set(key, result);
+  return result;
 }
-
-function isStandardWin(counts, meldCount) {
-  for (let i = 0; i < TILE_TYPES; i++) {
-    if (counts[i] < 2) continue;
-
-    counts[i] -= 2;
-    const valid = canFormMelds(counts, meldCount);
-    counts[i] += 2;
-
-    if (valid) return true;
+const types = ['tiao', 'tong', 'wan', 'feng'];
+function groups(tiles) {
+  const suits = types.map((_, s) => ({ c: Array(s === 3 ? 7 : 9).fill(0), w: 0 }));
+  let wilds = 0;
+  for (const t of tiles) {
+    if (t?.wild) {
+      const g = suits[types.indexOf(t.type)];
+      if (!g || ++wilds > 3) return null;
+      g.w++;
+      continue;
+    }
+    const i = tileToIndex(t);
+    if (i < 0 || ++suits[Math.floor(i / 9)].c[i % 9] > 4) return null;
   }
-
-  return false;
+  return suits;
 }
-
-function isSevenPairs(counts) {
-  let pairs = 0;
-
-  for (let i = 0; i < TILE_TYPES; i++) {
-    if (counts[i] % 2 !== 0) return false;
-    pairs += counts[i] / 2;
-  }
-
-  return pairs === 7;
+function wins(suits, total) {
+  const r = suits.map(solve);
+  return (
+    (total === 14 && r.every((x) => x.pairs)) ||
+    (r.every((x) => x.standard) && r.filter((x) => x.needPair).length === 1)
+  );
 }
-
-export function getMahjongWaits(handTiles, remainingCounts = null) {
-  if (!Array.isArray(handTiles) || ![1, 4, 7, 10, 13].includes(handTiles.length)) {
-    return { status: 'HAND_COUNT_ERROR', waits: [], totalRemaining: 0 };
-  }
-
-  const meldCount = (handTiles.length - 1) / 3;
-  const counts = makeCounts(handTiles);
-  if (!counts) return { status: 'INVALID_HAND', waits: [], totalRemaining: 0 };
-
+export function isWinningHand(hand) {
+  if (!Array.isArray(hand) || ![2, 5, 8, 11, 14].includes(hand.length)) return false;
+  const g = groups(hand);
+  return !!g && wins(g, hand.length);
+}
+export function getMahjongWaits(hand, remainingCounts = null, hasWild = false) {
   const waits = [];
-  for (let i = 0; i < TILE_TYPES; i++) {
-    // Structural waits intentionally do not exclude a fifth copy.
-    const ownCount = counts[i];
-    counts[i]++;
-    const standard = isStandardWin(counts, meldCount);
-    const sevenPairs = meldCount === 4 && isSevenPairs(counts);
-    // remainingCounts already contains only eligible hidden copies:
-    // face-down tiles, opponents' standing concealed tiles, and opponents' held tiles.
-    // The player's own hand is excluded by the server, so do not subtract ownCount again.
-    const remaining = Array.isArray(remainingCounts)
-      ? Math.max(0, Number(remainingCounts[i]) || 0)
-      : Math.max(0, 4 - ownCount);
-    if (standard || sevenPairs) waits.push(indexToTile(i, remaining));
-    counts[i]--;
+  const empty = (status) => ({ status, waits, totalRemaining: 0 });
+  if (!Array.isArray(hand) || ![1, 4, 7, 10, 13].includes(hand.length)) return empty('HAND_COUNT_ERROR');
+  const g = groups(hand);
+  if (!g) return empty('INVALID_HAND');
+  let totalRemaining = 0;
+  for (let s = 0; s < 4; s++) {
+    const counts = g[s].c;
+    let found = false;
+    for (let n = 0; n < counts.length; n++) {
+      const i = s * 9 + n;
+      counts[n]++;
+      const ok = wins(g, hand.length + 1);
+      counts[n]--;
+      if (!ok) continue;
+      found = true;
+      const left = Math.max(0, remainingCounts == null ? 4 - counts[n] : Number(remainingCounts[i]) || 0);
+      waits.push(indexToTile(i, left));
+      totalRemaining += left;
+    }
+    if (found && (hasWild || hand.some((t) => t.wild)))
+      waits.push({
+        type: types[s],
+        wild: true,
+        value: '*',
+        remaining: '?',
+        atlasIndex: 34 + [2, 1, 0, 3][s],
+      });
   }
-
-  const totalRemaining = waits.reduce((sum, wait) => sum + wait.remaining, 0);
-  return waits.length
-    ? { status: 'TENPAI', waits, totalRemaining }
-    : { status: 'NOT_TENPAI', waits: [], totalRemaining: 0 };
-}
-
-export function isWinningHand(handTiles) {
-  if (!Array.isArray(handTiles) || ![2, 5, 8, 11, 14].includes(handTiles.length)) return false;
-
-  const counts = makeCounts(handTiles);
-  if (!counts) return false;
-
-  const meldCount = (handTiles.length - 2) / 3;
-  return isStandardWin(counts, meldCount) || (meldCount === 4 && isSevenPairs(counts));
+  return { status: waits.length ? 'TENPAI' : 'NOT_TENPAI', waits, totalRemaining };
 }

@@ -7,10 +7,16 @@ import { HAND_DIST, TABLE_TOP, SEAT_YAW } from '../../src/tile-placement.js';
 export function createBeam(project) {
   const source = createVolume(project, 'source');
   const extra = createVolume(project, 'extra');
-  const palette = { blue: '#2183ff', green: '#26ff97', orange: '#ff8a19', rainbow: '#f1bfff' };
+  const palette = {
+    blue: '#2183ff',
+    purple: '#bf49ff',
+    green: '#26ff97',
+    orange: '#ff8a19',
+    rainbow: '#f1bfff',
+  };
   return (a, color) => {
     source(a, a?.actor, palette[color], color === 'rainbow');
-    if (a?.card === 5) extra(a, null, palette.green, false, true);
+    if ([5, 4].includes(a?.card)) extra(a, null, palette.green, false, true);
     else if (color === 'blue' && a?.target != null) extra(a, a.target, '#3bc8ff');
     else extra(null);
   };

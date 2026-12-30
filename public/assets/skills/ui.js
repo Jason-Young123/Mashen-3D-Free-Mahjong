@@ -1,13 +1,8 @@
 import { wallTiles } from '../../src/wall-placement.js';
-import {
-  cards,
-  canMove,
-  canAccess,
-  cancelLocked,
-  needsOpponent,
-  greenUnavailable,
-  riverTile,
-} from './catalog.js';
+import { cards, eligibility, cancelLocked, canAccess } from './catalog.js';
+import { art, full } from './faces.js';
+import { guide } from './guide.js';
+import { createHistory } from './history.js';
 import { createTactics } from './tactics.js';
 import { stacks, uncovered } from './wall.js';
 import { createInk, createSpotlight } from './overlay.js';
@@ -18,14 +13,6 @@ function element(tag, cls, parent, text) {
   if (text != null) node.textContent = text;
   if (parent) parent.append(node);
   return node;
-}
-function art(card, parent) {
-  const { sheet, index } = card;
-  const columns = sheet === 'c' ? 3 : 2;
-  const tile = element('div', 'skillArt sheet-' + sheet, parent);
-  tile.style.setProperty('--col', index % columns);
-  tile.style.setProperty('--row', Math.floor(index / columns));
-  return tile;
 }
 export function createSkillUI({ seat, send, players, tiles, project, inform, expireReveals }) {
   const ink = createInk(),
@@ -39,6 +26,8 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
   const title = element('strong', '', text),
     help = element('span', '', text);
   const ok = element('button', 'confirmSkill', hud, '确定');
+  const cancel = element('button', 'cancelTactic', hud, '取消');
+  cancel.onclick = () => event('SKILL_CANCEL');
   const modal = element('dialog', 'cardDetail', document.body);
   const burst = element('div', 'castEffect', document.body);
   const tools = document.querySelectorAll('#revealHandBtn, #sortHandBtn, #mixHand');
@@ -91,6 +80,7 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
       detailMotion = null;
     }
     delete modal.dataset.closing;
+    delete modal.dataset.history;
     origin = null;
     modal.close();
     modal.replaceChildren();
@@ -110,55 +100,181 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
     if (!modal.open && modal.childElementCount) clearDetail();
   };
   function inspect(card, node) {
-    if (rack.inert || modal.open) return;
+    if (modal.open) return;
     clearDetail();
     origin = node;
     modal.setAttribute('aria-label', card.name);
-    art(card, modal);
-    const detail = element('div', 'rules', modal, card.description);
-    if (!card.playable) element('small', '', detail, '仅供查看 · 本版暂未开放');
+    full(card, modal);
     modal.showModal();
     modal.scrollTop = 0;
     detailMotion = zoom(true);
   }
-  function cast(a) {
+  const book = guide(element, inspect);
+  const history = createHistory(project, (ids, i, s) => {
+    function open(index) {
+      if (state?.active) return;
+      clearDetail();
+      inspect(cards[ids[index]], null);
+      modal.dataset.history = 'true';
+      const actions = element('div', 'archiveNav', modal);
+      actions.onclick = (e) => e.stopPropagation();
+      const prev = element('button', '', actions, '‹ 上一张');
+      prev.disabled = !index;
+      prev.onclick = () => open(index - 1);
+      element('span', '', actions, '东南西北'[s] + '位　' + (index + 1) + ' / ' + ids.length);
+      const next = element('button', '', actions, '下一张 ›');
+      next.disabled = index === ids.length - 1;
+      next.onclick = () => open(index + 1);
+    }
+    open(i);
+  });
+  const hu = element('dialog', 'huChoice', document.body);
+  const huTitle = element('strong', '', hu);
+  const self = element('button', '', hu, '自摸'),
+    ron = element('button', '', hu, '点炮胡');
+  element('button', '', hu, '取消').onclick = () => hu.close();
+  self.onclick = () => {
+    hu.close();
+    send({ type: 'PLAYER_ACTION', action: 'hu', selfDraw: true });
+  };
+  ron.onclick = () => {
+    hu.close();
+    send({ type: 'PLAYER_ACTION', action: 'hu' });
+  };
+  function announce() {
+    if (state?.active) return;
+    if (!state?.allin[seat] && !state?.safe && state?.effect !== 9) return ron.onclick();
+    huTitle.textContent = state.safe
+      ? '技能丢弃牌不可点炮'
+      : state.effect === 9
+        ? '本局仅可自摸'
+        : '选择胡牌方式';
+    self.textContent = state.allin[seat] ? '自摸 ×2' : '自摸';
+    ron.disabled = state.safe || state.effect === 9;
+    hu.showModal();
+  }
+  // Keep the cast visible as a non-interactive status card.
+  const side = element('div', 'castSide', document.body);
+  side.hidden = true;
+  function anchor(a) {
+    const board = boards.querySelector('[data-seat="' + a.actor + '"]');
+    if (!board) return;
+    const r = board.getBoundingClientRect(),
+      w = side.offsetWidth,
+      h = side.offsetHeight;
+    const top = board.classList.contains('top');
+    const x = board.classList.contains('left')
+      ? r.left
+      : board.classList.contains('right')
+        ? r.right - w
+        : r.right + 9;
+    const y = top ? r.top : r.bottom + 8 + h <= innerHeight - 12 ? r.bottom + 8 : r.top - h - 8;
+    side.style.left = Math.max(4, Math.min(x, innerWidth - w - 4)) + 'px';
+    side.style.top = Math.max(4, Math.min(y, innerHeight - h - 4)) + 'px';
+  }
+  window.addEventListener('resize', () => {
+    if (state?.active && !side.hidden) anchor(state.active);
+  });
+  function clearCast() {
     clearTimeout(burstTimer);
     burst.replaceChildren();
+    side.hidden = true;
+    for (const anim of side.getAnimations()) anim.cancel();
+    document.body.classList.remove('casting');
+  }
+  function cast(a) {
+    clearCast();
     const block = element('div', 'burstCard', burst);
-    art(cards[a.card], block);
-    element('strong', '', block, label(a.actor) + ' 发动');
-    burstTimer = setTimeout(() => burst.replaceChildren(), 1150);
+    full(cards[a.card], block);
+    element('b', 'caster', block, label(a.actor) + ' 发动');
+    document.body.classList.add('casting');
+    const time = Math.max(0, 2050 - (state.now - a.castAt));
+    burstTimer = setTimeout(() => {
+      document.body.classList.remove('casting');
+      if (state?.active?.id !== a.id) return clearCast();
+      if (a.actor === seat) {
+        block.animate([{ opacity: 1 }, { opacity: 0, transform: 'scale(.87)' }], {
+          duration: 180,
+        }).onfinish = () => block.remove();
+        return;
+      }
+      side.replaceChildren();
+      full(cards[a.card], side);
+      side.hidden = false;
+      anchor(a);
+      const r = side.getBoundingClientRect();
+      const end =
+        'translate(' +
+        (r.x + r.width / 2 - innerWidth / 2) +
+        'px,' +
+        (r.y + r.height / 2 - innerHeight / 2) +
+        'px) scale(' +
+        r.width / block.offsetWidth +
+        ')';
+      block.animate([{ transform: 'none' }, { transform: end }], {
+        duration: 360,
+        easing: 'ease-in-out',
+      }).onfinish = () => block.remove();
+      side.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, delay: 260, fill: 'backwards' });
+    }, time);
+  }
+  const hover = element('div', 'rackZoom', document.body);
+  hover.hidden = true;
+  function hoverCard(slot, card) {
+    if (rack.inert || modal.open) return;
+    const r = slot.getBoundingClientRect();
+    hover.hidden = false;
+    hover.replaceChildren();
+    full(card, hover);
+    hover.style.left =
+      Math.min(
+        innerWidth - hover.offsetWidth - 5,
+        Math.max(5, r.left + r.width / 2 - hover.offsetWidth / 2),
+      ) + 'px';
+    hover.style.bottom = Math.min(innerHeight - hover.offsetHeight - 5, innerHeight - r.top + 48) + 'px';
   }
   function renderCards(dealing = false) {
     const key = state.mine.join(',');
     if (previousCards !== key) {
+      hover.hidden = true;
       previousCards = key;
       const version = ++dealVersion;
-      // Lock before inserting the first slot. Moving thumbs cross the pointer
-      // during the flight, including the pointer left over the deal button.
       rack.inert = Boolean(dealing && state.mine.length);
       rack.replaceChildren();
-      state.mine.forEach((id) => {
-        const card = cards[id];
-        const slot = element('div', 'skillSlot', rack);
+      rack.style.setProperty('--n', Math.max(6, state.mine.length));
+      rack.classList.toggle('packed', state.mine.length > 6);
+      for (const id of state.mine) {
+        const card = cards[id],
+          slot = element('div', 'skillSlot', rack);
         const thumb = element('button', 'skillThumb', slot);
         thumb.setAttribute('aria-label', card.name);
         art(card, thumb);
-        const heading = element('strong', 'thumbName ' + card.color, thumb, card.name);
-        heading.dataset.length = String(Array.from(card.name).length);
         slot.dataset.card = id;
         const play = element('button', 'skillPlay', slot);
         element('span', '', play, '打出');
         play.setAttribute('aria-label', '打出' + card.name);
-        play.title = card.playable ? '打出' + card.name : '该技能尚未开放';
-        thumb.onclick = () => {
-          thumb.focus({ preventScroll: true });
+        slot.onpointerenter = () => hoverCard(slot, card);
+        slot.onpointerleave = () => (hover.hidden = true);
+        thumb.onclick = (e) => {
+          hover.hidden = true;
           inspect(card, thumb);
+          if (e.pointerType === 'touch' || e.detail === 0 || matchMedia('(hover:none)').matches) {
+            const bar = element('div', 'archiveNav', modal);
+            bar.onclick = (ev) => ev.stopPropagation();
+            element('button', '', bar, '收起').onclick = () => clearDetail();
+            const tap = element('button', 'touchPlay', bar, play.disabled ? play.title : '打出');
+            tap.disabled = play.disabled;
+            tap.onclick = () => {
+              clearDetail();
+              play.click();
+            };
+          }
         };
         play.onclick = () => {
-          if (!rack.inert) event('SKILL_PLAY', { card: id });
+          hover.hidden = true;
+          if (!rack.inert && !play.disabled) event('SKILL_PLAY', { card: id });
         };
-      });
+      }
       if (rack.inert) requestAnimationFrame(() => animateDeal(version));
     }
     available();
@@ -176,7 +292,7 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
         backs.push(back);
         const opts = {
           duration: 550,
-          delay: i * 95,
+          delay: i * Math.min(95, 710 / thumbs.length),
           fill: 'backwards',
           easing: 'cubic-bezier(.2,.78,.32,1)',
         };
@@ -205,44 +321,31 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
   function available() {
     renderAlarms(nowServer());
     if (!state?.dealt) return;
-    const canExpose = new Set();
-    const sizes = [0, 0, 0, 0],
-      wall = wallTiles(tiles(), true),
-      covers = [];
-    let river = false;
-    for (const t of tiles().values()) {
-      if (riverTile(t) || t.fromRiver) river = true;
-      const s = t.handSeat ?? t.fromHand;
-      if (Number.isInteger(s)) {
-        sizes[s]++;
-        if (!t.publicFace) canExpose.add(s);
-      }
-      const pose = t.stackOrigin || t;
-      if (pose.area === 'table' && pose.layer > 0) covers.push(pose);
-    }
-    const opponent = (p, s) => s !== seat && p?.connected && sizes[s] >= 4;
-    const others = players().some(opponent);
-    const canPoint = players().some((p, s) => opponent(p, s) && canExpose.has(s));
-    const groups = stacks(wall);
-    const hasSurface = uncovered(groups, covers).length > 0;
+    const all = [...tiles().values()];
+    const hs = [0, 1, 2, 3].map((s) => all.filter((t) => (t.handSeat ?? t.fromHand) === s));
+    const context = {
+      seat,
+      members: players().flatMap((p, s) => (p?.connected ? [s] : [])),
+      sizes: hs.map((h) => h.length),
+      allin: state.allin,
+      hasWild: hs[seat].some((t) => t.wild),
+      normal: hs[seat].some((t) => !t.wild),
+      exposable: hs.map((h) => h.some((t) => !t.publicFace)),
+      wallCount: wallTiles(tiles(), true).length,
+    };
     rack.querySelectorAll('.skillPlay').forEach((b, i) => {
-      const id = state.mine[i],
-        card = cards[id];
-      const reason = !card.playable
-        ? '该技能尚未开放'
-        : state.active
-          ? '技能结算中'
-          : needsOpponent(id) && !others
-            ? '没有手牌至少 4 张的在线对手'
-            : id === 2 && !canPoint
-              ? '其他玩家的可选手牌均已永久明置'
-              : (id === 10 || id === 11) && !groups.length
-                ? '牌墙为空'
-                : id === 11 && !hasSurface
-                  ? '没有未被覆盖的牌'
-                  : greenUnavailable(id, sizes[seat], wall.length, river);
+      const id = state.mine[i];
+      const reason = state.active ? '技能结算中' : eligibility(id, context).reason;
       b.disabled = !!reason;
-      b.title = reason || '打出' + card.name;
+      b.title = reason || '打出' + cards[id].name;
+      const tap =
+        modal.open &&
+        origin === b.parentElement.querySelector('.skillThumb') &&
+        modal.querySelector('.touchPlay');
+      if (tap) {
+        tap.disabled = b.disabled;
+        tap.textContent = reason || '打出';
+      }
     });
   }
   function decorate() {
@@ -250,16 +353,10 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
     available();
     const a = state.active;
     // Scoreboards are rebuilt on join/leave as well as on phase changes.
-    const waiting = !!a && (a.phase === 'draw' ? a.target : a.actor) !== seat;
-    for (const node of document.querySelectorAll('.score-card .edit, .action-btn, #shuffleBtn'))
-      node.disabled = !!a;
-    for (const node of document.querySelectorAll('.avatar-wrap'))
-      node.inert = !!a && !(a.actor === seat && a.phase === 'choose');
-    for (const node of document.querySelectorAll(
-      '#inkTools, .bottom-utility-buttons, #mainViewBtn, #fullscreenBtn, #ledgerToggle, #quickChatToggle, #liveChatToggle, #quickChatPanel, #liveChatPanel, #scoreEditOverlay',
-    ))
-      node.inert = waiting;
-    for (const thumb of rack.querySelectorAll('.skillThumb')) thumb.disabled = waiting;
+    // Only Mahjong actions are locked. Card inspection and utility panels stay interactive.
+    for (const b of document.querySelectorAll('.action-btn')) {
+      b.disabled = !!a || (b.dataset.action !== 'hu' && state.allin[seat]);
+    }
     for (const board of boards.querySelectorAll('.score-card')) {
       const s = Number(board.dataset.seat),
         wrap = board.querySelector('.avatar-wrap');
@@ -274,18 +371,21 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
       board.dataset.castColor = cards[(a || flash)?.card]?.color || '';
       board.classList.toggle('skillSource', (a || flash)?.actor === s);
       board.classList.toggle('skillTarget', (a || flash)?.target === s || target === s);
+      board.classList.toggle('declared', !!state.allin[s]);
       if (s === seat && rack.parentNode !== board) board.append(rack);
+      if (a?.actor === s && !side.hidden) anchor(a);
     }
   }
   function chooseAvatar(e) {
     const board = e.target.closest('.score-card');
+    if (document.body.classList.contains('casting')) return;
     if (!board || state?.active?.phase !== 'choose' || state.active.actor !== seat) return;
     if (Number(board.dataset.seat) === seat) return;
     e.preventDefault();
     e.stopPropagation();
     if (!board.classList.contains('skillEligible')) return inform('请选择闪烁的头像');
     target = Number(board.dataset.seat);
-    if (state.active.card === 2) return event('SKILL_CONFIRM', { target });
+
     renderHud();
     decorate();
   }
@@ -299,7 +399,7 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
   );
   function renderHud() {
     const a = state.active;
-    document.querySelector('#waitHintBtn').disabled = !!a;
+    document.querySelector('#shuffleBtn').disabled = !!a;
     for (const b of tools) b.disabled = !!a || (!state.dealt && b.id === 'revealHandBtn');
     deal.hidden = state.dealt;
     deal.disabled = state.ready.includes(seat);
@@ -309,82 +409,41 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
       state.ready.length +
       ' / ' +
       players().filter((p) => p?.connected).length;
+    const mine = a?.actor === seat;
     hud.hidden =
-      !a || a.phase === 'spin' || (a.actor === seat && a.card >= 8 && a.card !== 11);
+      !a ||
+      ['gain', 'shuffle', 'spin'].includes(a.phase) ||
+      (a.phase === 'swap' && a.targets.includes(seat)) ||
+      (a.phase === 'draw' && a.target === seat) ||
+      (mine && !['choose', 'draw', 'stars', 'allin', 'swap'].includes(a.phase));
     timer.hidden = !a?.deadline;
-    if (timer.hidden) timer.textContent = '';
     if (!a) return;
-    const mine = a.actor === seat,
-      hit = a.target === seat;
-    const owner = a.phase === 'draw' ? a.target : a.actor;
     title.textContent =
       label(a.actor) + ' · ' + cards[a.card].name + (a.target != null ? ' → ' + label(a.target) : '');
     hud.dataset.color = cards[a.card].color;
-    hud.classList.toggle('pickFromHand', a.phase === 'point' && mine);
-    ok.hidden =
-      owner !== seat ||
-      a.card >= 7 ||
-      (a.card === 1 && a.phase === 'point') ||
-      (a.card === 2 && a.phase === 'choose');
-    help.hidden = a.card === 6;
-    if (a.phase === 'manual')
-      help.textContent =
-        {
-          4: '摸 2 张、打 2 张，本回合不可胡牌',
-          5: '从己方或友方牌河取 1 张，再打出 1 张',
-        }[a.card] || '';
-    if (a.phase === 'allin') help.textContent = '手牌已推倒 · 只摸打，不改听，自摸翻倍';
-    if (a.card >= 8)
-      help.textContent =
-        {
-          query: '正在选择查询内容',
-          report: '正在查看查询结果',
-          head: '正在指定牌头',
-          reorder: '正在调整牌墙顺序',
-          stars: mine ? '已随机明置牌墙表层牌 · 仅你可见' : '正在查看牌墙表层',
-          rules: '正在挑选全局效果',
-        }[a.phase] || '';
-    ok.disabled = (a.phase === 'choose' && target == null) || (a.phase === 'point' && !chosen);
-    ok.textContent =
-      a.phase === 'draw'
-        ? '补牌完成'
-        : a.phase === 'act' && a.card === 1
-          ? '弃牌完成'
-          : ['act', 'manual'].includes(a.phase)
-            ? '确认完成'
-            : '确认';
-    if (a.phase === 'choose')
-      help.textContent = mine
-        ? target == null
-          ? a.card === 2
-            ? '点击闪烁头像，选择明置对象'
-            : a.card === 3
-              ? '点击闪烁头像后确认，超时随机选人'
-              : '点击闪烁头像后确认'
-          : '已选 ' + label(target) + '，请确认'
-        : '正在选择目标 · 牌桌暂锁';
-    if (a.phase === 'act')
-      help.textContent = mine
-        ? a.card === 0
-          ? '收下抽中的牌，再从自己手中交回 1 张'
-          : '请将抽中的牌放至牌河'
-        : hit
-          ? '你被选中了，等待对方操作'
-          : '等待发动者操作';
-    if (a.phase === 'draw') help.textContent = hit ? '请从牌堆顶补摸 1 张' : '等待目标玩家补摸';
-    if (a.phase === 'point') {
-      if (!mine) help.textContent = '等待发动者点选手牌';
-      else if (a.card === 1) help.textContent = '点击即抽取，放入牌河后确认';
-      else if (!chosen)
-        help.textContent =
-          a.card === 2 ? '点临时明牌可转为永久，点暗牌则随机明置' : '点明牌取该牌，点暗牌则随机抽取暗牌';
-      else if (a.card === 2)
-        help.textContent = pickedOpen ? '确认后将这张牌永久明置' : '确认后随机明置 1 张暗牌至本局结束';
-      else
-        help.textContent =
-          (pickedOpen ? '确认取走这张明牌' : '确认随机抽取 1 张暗牌') +
-          (a.card === 0 ? '，再交换手牌' : '，放入牌河');
-    }
+    cancel.hidden = ok.hidden = !mine || a.phase !== 'choose';
+    ok.disabled = target == null;
+    ok.textContent = '确定';
+    help.textContent =
+      {
+        choose: mine
+          ? target == null
+            ? '点击闪烁头像选择目标'
+            : '选中 ' + label(target) + '，请确认'
+          : '正在选择目标',
+        give: '正在挑选交回的手牌',
+        draw: '等待对方指定牌头补摸',
+        select: '正在选择麻将牌',
+        swap: '等待各家选牌　' + state.submitted?.length + ' / ' + a.targets.length,
+        draft: '正在挑选技能牌',
+        allin: '已锁定听口 · 自摸番数翻倍',
+        query: '正在选择查询内容',
+        report: '正在查看查询结果',
+        head: '正在指定牌头',
+        reorder: '正在调整牌墙顺序',
+        stars: mine ? '已明置表层牌 · 仅你可见' : '正在查看牌墙表层',
+        rules: '正在挑选全局效果',
+      }[a.phase] || '牌桌暂锁';
     tick();
   }
   // A temporary reveal follows the physical tile, while its clock stays
@@ -442,6 +501,14 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
     else if (prior?.active?.phase === 'reorder' && prior.active.actor === seat)
       wallGuardUntil = performance.now() + 350;
     state = next;
+    if (next.active && modal.dataset.history) clearDetail();
+    history.update(next);
+    if (reset || next.active) hu.close();
+    if (reset) {
+      hover.hidden = true;
+      book.close();
+    }
+    if (!next.active || reset) clearCast();
     const sample = next.now - performance.now();
     shift = reset || !prior ? sample : Math.max(shift, sample);
     if (reset) {
@@ -450,22 +517,21 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
       burst.replaceChildren();
       nextExpiry = Infinity;
     }
-    if (prior?.epoch !== state.epoch) {
+    if (reset || prior?.epoch !== state.epoch) {
+      if (prior?.active && !next.active) wallGuardUntil = Math.max(wallGuardUntil, performance.now() + 180);
       target = chosen = flash = null;
-      if (next.active) {
-        clearDetail();
-        ink.stop();
-      }
     }
     if (target != null && !state.active?.targets.includes(target)) target = null;
-    if (state.active && prior?.active?.id !== state.active.id) cast(state.active);
+    if (state.active && (reset || prior?.active?.id !== state.active.id)) cast(state.active);
     if (next.flash) {
       flash = next.flash;
       inform(
         label(flash.actor) +
           ' 对' +
           (seat === flash.target ? '你' : label(flash.target)) +
-          '发动了「给我明牌」',
+          '发动了「' +
+          cards[flash.card].name +
+          '」',
         2400,
       );
       setTimeout(() => {
@@ -483,36 +549,11 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
     renderHud();
   }
   function intercept(id) {
-    const a = state?.active,
-      t = tiles().get(id);
+    if (document.body.classList.contains('casting')) return true;
     if (tactics.pick(id)) return true;
-    if (a?.phase === 'point' && a.actor === seat) {
-      if (t?.handSeat === a.target) {
-        if (a.card === 2 && t.publicFace) {
-          chosen = null;
-          renderHud();
-          inform('该牌已永久明置，请选择其他手牌');
-          return true;
-        }
-        if (a.card === 1) {
-          event('SKILL_POINT', { tileId: id });
-          return true;
-        }
-        chosen = id;
-        pickedOpen = !!t.crystal;
-        event('SKILL_POINT', { tileId: id });
-        renderHud();
-      } else inform('请点选目标玩家的立起手牌');
-      return true;
-    }
+    const t = tiles().get(id);
     if (!canAccess(state, seat, t?.handSeat)) {
-      inform(
-        !state?.dealt
-          ? '请先分发技能牌'
-          : !canMove(state, seat)
-            ? '当前阶段暂时无法移动麻将牌'
-            : '无法拾取其他玩家的手牌',
-      );
+      inform(!state?.dealt ? '请先分发技能牌' : state.active ? '技能结算中' : '无法拾取其他玩家的手牌');
       return true;
     }
     return false;
@@ -522,28 +563,32 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
     available,
     decorate,
     intercept,
-    // Tile choices never acquire canvas pointer capture or enter the pickup queue.
-    // Suppress the trailing press of a double-click as the private panel disappears.
+    announce,
+    ink,
+    wild: () => state?.wild || false,
+    isAllin: () => !!state?.allin[seat],
+    tableLocked: () => !!state?.active,
+    historyHit: (ray) => !state?.active && history.hit(ray),
     selectOnly(id) {
       if (performance.now() < wallGuardUntil) return true;
-      const a = state?.active;
-      if (a?.actor !== seat || !['head', 'point'].includes(a.phase)) return false;
-      return intercept(id);
+      return state?.active ? intercept(id) : false;
     },
-    ink,
-    busy: () => !!state?.active,
     cancelLocked: () => cancelLocked(state),
     frame: () => {
       if (nextExpiry !== Infinity) checkExpiry(nowServer());
       const a = state?.active || flash;
-      const hover = project.hover();
-      const t = tiles().get(hover);
-      const candidate =
-        a?.actor === seat &&
-        a.phase === 'point' &&
-        t?.handSeat === a.target &&
-        !(a.card === 2 && t.publicFace);
-      lights(a, chosen || (candidate ? hover : null), !!chosen);
+      const hover = project.hover(),
+        t = tiles().get(hover);
+      const valid =
+        a &&
+        ['select', 'draw', 'give', 'swap', 'head'].includes(a.phase) &&
+        (a.phase === 'swap'
+          ? a.targets.includes(seat)
+          : a.phase === 'draw'
+            ? a.target === seat
+            : a.actor === seat) &&
+        (t?.handSeat === seat || t?.area === 'wall' || (a.card === 5 && t?.area === 'table'));
+      lights(a, valid ? hover : null, false);
       tactics.frame();
     },
     canDrop: (s) => canAccess(state, seat, s),

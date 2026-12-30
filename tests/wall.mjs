@@ -180,7 +180,7 @@ test('front and back returns count in both skills and private marks expire on pi
     online: () => [0, 1],
     wall: () => pair,
     restoredSize: () => 0,
-    shuffle: (v) => (v.length === 44 ? [10, 11, 11, ...v.slice(3)] : v),
+    shuffle: (v) => (v.length === 63 ? [10, 11, 11, ...v.slice(3)] : v),
     restore() {},
     publish() {},
     updateTiles() {},

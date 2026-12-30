@@ -1,3 +1,4 @@
+import {loadFaces,paintTile} from '../assets/skills/faces.js';
 import { createSkillUI } from '../assets/skills/ui.js';
 import { previewWall } from './wall-placement.js?v=0.5.5.3';
 import * as THREE from 'three';
@@ -6,8 +7,8 @@ import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { createTileFactory, tileQuaternion } from './tile-factory.js?v=0.5.5.3';
-import { getMahjongWaits, isWinningHand } from './mahjong-wait.js?v=0.0.14';
+import { createTileFactory, tileQuaternion } from './tile-factory.js?v=6';
+import { getMahjongWaits, isWinningHand } from './mahjong-wait.js?v=6';
 import { createTableChat } from './table-chat.js';
 import {
   TILE_W, TILE_H, TILE_D, TABLE_TOP, TABLE_LIMIT, HAND_DIST, HAND_GAP, SEAT_YAW,
@@ -117,7 +118,7 @@ const SOCIAL_ITEMS = [
   { id: 'egg', icon: '🥚', label: '鸡蛋', impact: '💦', color: '#f0d27b' },
 ];
 const EMOJI_REACTIONS = ['😄', '😍', '😉', '😭', '🤔', '🙄', '🤮', '🥵', '☠️', '👍', '👎', '🤏'];
-const INTERACTIVE_UI_SELECTOR = '.strategyBox, .watchPanel, .orangePanel, .privateAnswer, .wheelStage, #inkLayer.drawing, .skillHud, .cardDetail, button, input, select, textarea, label, a[href], [role="button"], [role="switch"], .style-panel-content:not([hidden]), .ledger-panel:not([hidden]), .wait-hint-panel:not([hidden]), .score-card, .avatar.interactive, .emoji-menu, .social-menu, .help-overlay:not([hidden]), .dialog-overlay:not([hidden]), .quick-chat-panel:not([hidden]), .live-chat-panel .chat-messages:not(:empty)';
+const INTERACTIVE_UI_SELECTOR = '.tactic, dialog, .strategyBox, .watchPanel, .orangePanel, .privateAnswer, .wheelStage, #inkLayer.drawing, .skillHud, .cardDetail, button, input, select, textarea, label, a[href], [role="button"], [role="switch"], .style-panel-content:not([hidden]), .ledger-panel:not([hidden]), .wait-hint-panel:not([hidden]), .score-card, .avatar.interactive, .emoji-menu, .social-menu, .help-overlay:not([hidden]), .dialog-overlay:not([hidden]), .quick-chat-panel:not([hidden]), .live-chat-panel .chat-messages:not(:empty)';
 const chat = createTableChat({
   scoreboard: scoreboardRoot,
   effects: document.querySelector('#chatEffects'),
@@ -697,8 +698,7 @@ function appendWaitItems(container, waits, prefix) {
     image.className = `${prefix}-tile${wait.remaining === 0 ? ' unavailable' : ''}`;
     image.setAttribute('role', 'img');
     image.setAttribute('aria-label', `${wait.type === 'feng' ? wait.value : `${wait.value}${wait.type === 'tiao' ? '条' : wait.type === 'tong' ? '筒' : '万'}`}`);
-    const col = wait.atlasIndex % 9, row = Math.floor(wait.atlasIndex / 9);
-    image.style.backgroundPosition = `${col / 8 * 100}% ${row / 3 * 100}%`;
+    paintTile(image,wait.atlasIndex);
 
     const remaining = document.createElement('span');
     remaining.className = `${prefix}-remaining`;
@@ -713,11 +713,11 @@ function renderWaitHintPanel(force = false, handOverride = null, resultOverride 
   if (!waitHintContent) return;
   const hand = handOverride || getOwnStandingHandTiles();
   const remainingCounts = getWaitRemainingCounts();
-  const signature = `${hand.map((tile) => `${tile.type}:${tile.value}`).sort().join('|')}#${remainingCounts.join(',')}`;
+  const signature = `${hand.map((tile) => `${tile.type}:${tile.value}`).sort().join('|')}#${skillUI?.wild()}:${remainingCounts.join(',')}`;
   if (!force && signature === waitHintHandSignature) return;
   waitHintHandSignature = signature;
-  const result = resultOverride || getMahjongWaits(hand, remainingCounts);
-  waitHintTotal.textContent = result.status === 'TENPAI' ? `共${result.totalRemaining}` : '';
+  const result = resultOverride || getMahjongWaits(hand, remainingCounts,skillUI?.wild());
+  waitHintTotal.textContent = result.status === 'TENPAI' ? `共${result.totalRemaining}${result.waits.some(w=>w.wild)?' + ?':''}` : '';
   waitHintContent.replaceChildren();
 
   if (result.status === 'HAND_COUNT_ERROR' || result.status === 'INVALID_HAND') {
@@ -777,7 +777,7 @@ function updateDiscardHintMarkers(hand) {
   if ([2, 5, 8, 11, 14].includes(hand.length)) {
     for (const tile of hand) {
       const afterDiscard = hand.filter((item) => item.id !== tile.id);
-      const result = getMahjongWaits(afterDiscard, remainingCounts);
+      const result = getMahjongWaits(afterDiscard, remainingCounts,skillUI?.wild());
       if (result.status === 'TENPAI') candidates.set(tile.id, { tile, totalRemaining: result.totalRemaining });
     }
   }
@@ -849,15 +849,15 @@ function updateDiscardHintMarkers(hand) {
 function updateHandStatus() {
   const hand = getOwnStandingHandTiles();
   const remainingCounts = getWaitRemainingCounts();
-  const signature = `${hand.map((tile) => `${tile.id}:${tile.type}:${tile.value}`).sort().join('|')}#${remainingCounts.join(',')}`;
+  const signature = `${hand.map((tile) => `${tile.id}:${tile.type}:${tile.value}`).sort().join('|')}#${skillUI?.wild()}:${remainingCounts.join(',')}`;
   if (signature === handStatusSignature) {
     if (waitHintVisible || waitHintAutoOpen) renderWaitHintPanel(false, hand);
     return;
   }
   handStatusSignature = signature;
-  const waitResult = getMahjongWaits(hand, remainingCounts);
+  const waitResult = getMahjongWaits(hand, remainingCounts,skillUI?.wild());
   waitHintButton.classList.toggle('tenpai', waitResult.status === 'TENPAI');
-  if (huFlashActive && hand.length !== huFlashHandCount) {
+  if (huFlashActive && (hand.length !== huFlashHandCount||!isWinningHand(hand))) {
     huFlashActive = false;
     huFlashHandCount = null;
   }
@@ -1135,9 +1135,13 @@ function renderScoreboards() {
   renderLedger();
 }
 
+const doubleScore=document.querySelector('#doubleScore');
+function scoreFactor(){return scoreEditMode==='delta'&&skillUI?.isAllin()&&doubleScore.checked?2:1}
+doubleScore.onchange=updateScoreEditPreview;
 function updateScoreEditPreview() {
+  doubleScore.parentNode.hidden=!(skillUI?.isAllin()&&scoreEditMode==='delta');
   const raw = scoreEditInput.value.trim();
-  const value = Number(raw);
+  const value = Number(raw)*scoreFactor();
   const valid = raw !== '' && Number.isSafeInteger(value) && Math.abs(value) <= 100000;
   const delta = valid ? (scoreEditMode === 'delta' ? value : value - scores[mySeat]) : 0;
   const next = valid ? scores[mySeat] + delta : scores[mySeat];
@@ -1154,6 +1158,7 @@ function setScoreEditMode(mode) {
 }
 
 function openScoreEditor() {
+  doubleScore.checked=false;
   chat.dismissInteraction();
   scoreEditCurrent.textContent = `当前本局分数：${formatScore(scores[mySeat])} · 仅能修改自己的方位计分板`;
   setScoreEditMode('delta');
@@ -1187,7 +1192,7 @@ function setScoreEffect(seat, delta) {
 }
 
 function actionStyle(action) {
-  return ({ chi: { label: '吃', color: '#43d7ff' }, penggang: { label: '碰/杠', color: '#ffbd55' }, hu: { label: '胡', color: '#ff5c83' } })[action];
+  return ({ double:{label:'自摸 ×2',color:'#54f7a1'},self:{label:'自摸',color:'#ffbe65'},chi: { label: '吃', color: '#43d7ff' }, penggang: { label: '碰/杠', color: '#ffbd55' }, hu: { label: '胡', color: '#ff5c83' } })[action];
 }
 
 function applyActionEffect(card, seat) {
@@ -1219,7 +1224,7 @@ function showPlayerAction(seat, action) {
 }
 
 function handleInteractiveClick(interaction) {
-  if (!interaction || skillUI?.busy()) return;
+  if (!interaction || skillUI?.tableLocked()) return;
   if (interaction.kind === 'dealer') send({ type: 'TOGGLE_DEALER', seat: interaction.seat });
   else if (interaction.kind === 'dice') send({ type: 'ROLL_DICE' });
 }
@@ -1336,7 +1341,7 @@ function expireReveals(now) {
     if (!t.openUntil || t.openUntil > now || !t.afterReveal) continue;
     const { openUntil, openSeat, afterReveal, ...base } = t;
     const next={...base,...afterReveal};
-    if(next.concealed) { next.type='unknown'; next.value='?'; }
+    if(next.concealed) { delete next.wild;next.type='unknown'; next.value='?'; }
     applyTileUpdate(next);
     changed=true;
   }
@@ -1355,14 +1360,14 @@ function applyTileUpdate(tile) {
     previous.heldBy === mySeat && tile.heldBy !== mySeat;
   if (previous.area === 'hand' && previous.standing && previous.handSeat === mySeat && tile.heldBy === mySeat) {
     const handAfterPickup = getOwnStandingHandTiles().filter((item) => item.id !== tile.id);
-    const result = getMahjongWaits(handAfterPickup, getWaitRemainingCounts());
+    const result = getMahjongWaits(handAfterPickup, getWaitRemainingCounts(),skillUI?.wild());
     if (result.status === 'TENPAI') pickedWaitState = { hand: handAfterPickup, result };
   }
   tiles.set(tile.id, tile);
   const heldIndex = heldIds.indexOf(tile.id);
   if (tile.heldBy === mySeat && heldIndex < 0) heldIds.push(tile.id);
   else if (tile.heldBy !== mySeat && heldIndex >= 0) heldIds.splice(heldIndex, 1);
-  const glassChanged = !!previous.crystal !== !!tile.crystal || !!previous.publicFace !== !!tile.publicFace;
+  const glassChanged = !!previous.wild!==!!tile.wild || !!previous.allin!==!!tile.allin || !!previous.crystal !== !!tile.crystal || !!previous.publicFace !== !!tile.publicFace;
   if (glassChanged) {
     clearDropPreview();
     const oldMesh = tileMeshes.get(tile.id);
@@ -1414,16 +1419,9 @@ function connect() {
     } else if (message.type === 'SKILLS') {
       if(skillUI.epoch()!==message.epoch) {
         pendingGrabIds.clear(); clearDropPreview(); setHover(null);
-        if(message.active) {
-          openSocialSeat=null; openEmojiMenu=false;
-          closeScoreEditor();
-          helpOverlay.hidden = true;
-          chat.dismissInteraction();
-          setStylePanelVisible(false);
-          renderScoreboards();
-        }
       }
       skillUI.update(message);
+      updateHandStatus();
     } else if (message.type === 'TABLE_STATE') {
       applyTableState(message);
     } else if (message.type === 'TILES_UPDATE') {
@@ -1873,6 +1871,9 @@ function onPointerDown(event) {
   const canvas = renderer.domElement;
   if (event.button === 0) {
     if (pointerInside) canvas.focus({ preventScroll: true });
+    if (!hit && pointerInside && !heldIds.length && skillUI.historyHit(raycaster)) {
+      event.preventDefault();event.stopImmediatePropagation();return;
+    }
     if (hit && skillUI.selectOnly(hit.id)) {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -1914,7 +1915,7 @@ function onPointerMove(event) {
 }
 
 function onKeyDown(event) {
-  if (!helpOverlay.hidden || isPointerOverInteractiveUI()) return;
+  if (document.querySelector('dialog[open]') || !helpOverlay.hidden || isPointerOverInteractiveUI()) return;
   if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
   const target = event.target;
   if (target?.closest?.(INTERACTIVE_UI_SELECTOR)) return;
@@ -2115,13 +2116,13 @@ function bindButtons() {
   document.querySelectorAll('[data-score-mode]').forEach((button) => button.addEventListener('click', () => setScoreEditMode(button.dataset.scoreMode)));
   scoreEditCancel.addEventListener('click', closeScoreEditor);
   scoreEditConfirm.addEventListener('click', () => {
-    const value = Number(scoreEditInput.value.trim());
+    const value = Number(scoreEditInput.value.trim())*scoreFactor();
     if (!Number.isSafeInteger(value) || Math.abs(value) > 100000) return showToast('请输入 -100000 至 100000 的整数');
     send({ type: 'SCORE_CHANGE', mode: scoreEditMode, value }); closeScoreEditor();
   });
   scoreEditOverlay.addEventListener('click', (event) => { if (event.target === scoreEditOverlay) closeScoreEditor(); });
   mainViewButton.addEventListener('click', resetMainView);
-  actionButtons.forEach((button) => button.addEventListener('click', () => send({ type: 'PLAYER_ACTION', action: button.dataset.action }))); 
+  actionButtons.forEach((button) => button.addEventListener('click', () => button.dataset.action==='hu'?skillUI.announce():send({ type: 'PLAYER_ACTION', action: button.dataset.action }))); 
   fullscreenButton.addEventListener('click', async () => {
     try {
       if (!document.fullscreenElement) await document.documentElement.requestFullscreen();
@@ -2163,7 +2164,7 @@ const skillProjection = {
 
 async function main() {
   initScene();
-  tileFactory = await createTileFactory(renderer);
+  [tileFactory] = await Promise.all([createTileFactory(renderer),loadFaces()]);
   // Prepare the shared dashed geometry and shader before the first pickup.
   dropPreview = makeDropPreview();
   const slot = new LineSegments2(dropPreview.wallOutline, dropPreview.wallMaterial);

@@ -881,3 +881,77 @@ body.casting .swapPrompts {
     animation: none;
   }
 }
+
+/* Reserve room during the flight without adding playable cards. */
+.skillRack .incomingGap {
+  flex: none;
+  width: var(--cw);
+  aspect-ratio: 480/552;
+  visibility: hidden;
+}
+.skillRack.packed .incomingGap:not(:first-child) {
+  margin-left: calc((var(--span) - var(--cw)) / (var(--n) - 1) - var(--cw));
+}
+.skillFlight {
+  position: fixed;
+  z-index: 46;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  overflow: hidden;
+  border-radius: 8%;
+  box-shadow:
+    0 5px 14px #13042766,
+    0 0 calc(22px * var(--bloom)) #dd9dff;
+  will-change: transform;
+}
+.skillFlight canvas.skillArt {
+  border-radius: 8%;
+}
+
+/* The explanation inherits the play button's visibility. It never expands
+   the hit area or catches the pointer as it moves to an adjacent card. */
+.skillRack .skillPlay .playReason {
+  position: absolute;
+  left: calc(100% + 6px);
+  top: calc(50% - 3px);
+  transform: translateY(-50%);
+  width: max-content;
+  max-width: min(13em, 32vw);
+  padding: 5px 8px;
+  border: 1px solid #dfb57385;
+  background: #23190ff5;
+  color: #ffe3a6;
+  border-radius: 6px;
+  box-shadow: 0 2px 7px #0006;
+  pointer-events: none;
+  text-align: left;
+  white-space: normal;
+  word-break: normal;
+  font:
+    600 11px/1.35 'Microsoft YaHei',
+    'Noto Sans CJK SC',
+    sans-serif;
+}
+.skillRack .skillPlay.reasonLeft .playReason {
+  left: auto;
+  right: calc(100% + 6px);
+}
+.skillRack .playReason:empty,
+.archiveNav .tapReason:empty {
+  display: none;
+}
+.archiveNav .tapReason {
+  color: #ffe3a6;
+  font:
+    600 12px/1.35 'Microsoft YaHei',
+    'Noto Sans CJK SC',
+    sans-serif;
+  text-align: center;
+}
+.archiveNav:has(.tapReason) button {
+  flex-shrink: 0;
+}
+.skillRack:has(.skillSlot:hover) .skillSlot:not(:hover) .skillPlay {
+  visibility: hidden;
+}

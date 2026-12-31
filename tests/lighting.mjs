@@ -107,3 +107,74 @@ test('swap spotlights cover exactly the standing hands and expire on resolution'
   beam(null);
   assert(!scene.children.some((g) => g.visible));
 });
+
+import { pulsingSeats, createHandPulse } from '../public/assets/skills/hand-pulse.js';
+import { planDelivery } from '../public/assets/skills/delivery.js';
+
+test('whole-row pulse follows public choices and independent confirmations', () => {
+  const test = (card, phase, wanted) =>
+    assert.deepEqual(pulsingSeats({ card, phase, actor: 2, target: 0 }), wanted);
+  for (const card of [4, 5, 6, 14, 15]) {
+    test(card, 'select', [2]);
+    test(card, 'discard', []);
+    test(card, 'draw', []);
+  }
+  test(7, 'allin', []);
+  test(0, 'choose', []);
+  test(0, 'pick', [2, 0]);
+  test(0, 'give', [2, 0]);
+  test(1, 'pick', [0]);
+  test(1, 'discard', []);
+  test(2, 'revealing', [0]);
+  test(3, 'choose', []);
+  const swap = { card: 13, phase: 'swap', targets: [0, 1, 2, 3] };
+  assert.deepEqual(pulsingSeats(swap, [2, 0]), [1, 3]);
+  const opening = { ...swap, castAt: 1000, litSeats: [0, 1, 2, 3], targets: [0, 2] };
+  assert.deepEqual(pulsingSeats(opening, [], 1001), [0, 1, 2, 3]);
+  assert.deepEqual(pulsingSeats(opening, [0], 3200), [2]);
+  assert.deepEqual(pulsingSeats({ ...swap, phase: 'shuffle' }), []);
+  assert.deepEqual(pulsingSeats(null), []);
+});
+test('pulse follows actual standing meshes and leaves crystal materials untouched', () => {
+  const scene = new THREE.Scene(),
+    meshes = new Map(),
+    tiles = new Map();
+  for (const [id, handSeat, standing] of [
+    ['x', 0, true],
+    ['y', 0, false],
+    ['z', 1, true],
+  ]) {
+    const m = new THREE.Mesh(
+      new THREE.BoxGeometry(0.8, 1.1, 0.5),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.63 }),
+    );
+    meshes.set(id, m);
+    scene.add(m);
+    tiles.set(id, { id, standing, handSeat });
+  }
+  const layer = createHandPulse({ scene: () => scene, mesh: (id) => meshes.get(id) });
+  const state = { active: { card: 0, phase: 'pick', actor: 0, target: 1, castAt: 0 } };
+  const m = meshes.get('x'),
+    prev = m.material;
+  layer(state, tiles, 4, false);
+  const overlay = scene.getObjectByName('skill-hand-pulse');
+  assert.equal(overlay.count, 2);
+  const peak = overlay.material.uniforms.pulse.value;
+  layer(state, tiles, 440, false);
+  assert(overlay.material.uniforms.pulse.value < peak);
+  assert.equal(prev, m.material);
+  assert.equal(prev.opacity, 0.63);
+  layer({ active: null }, tiles, 560, false);
+  assert(!overlay.visible);
+});
+test('purple delivery keeps identical rewards distinct when sorted into a packed rack', () => {
+  const plan = planDelivery([0, 13, 4, 8, 8, 16, 12], [8, 8]);
+  assert.deepEqual(
+    plan.map((t) => t.card),
+    [0, 13, 4, 8, 8, 8, 8, 16, 12],
+  );
+  assert.deepEqual(
+    plan.slice(5, 7).map((t) => t.gift),
+    [0, 1],
+  );
+});

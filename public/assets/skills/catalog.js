@@ -164,13 +164,18 @@ export function eligibility(id, { seat, members, sizes, allin, hasWild, normal, 
   const eligible = members.filter((s) => !allin[s] && sizes[s] >= (id === 13 ? 1 : 2));
   const targets = id === 13 ? eligible : eligible.filter((s) => s !== seat && (id !== 2 || exposable[s]));
   let reason = '';
-  if (id < 4 && !targets.length) reason = '没有可选对手';
-  else if (id === 13 && eligible.length < 2) reason = '至少需要两位可换牌的玩家';
-  else if ([9, 16, 17].includes(id) && members.length < 2) reason = '需要在线对手';
-  else if ([0, 4, 5, 6, 7, 14, 15].includes(id) && allin[seat]) reason = 'allin 状态下不可使用';
-  else if ([4, 5, 6, 7, 14, 15, 17].includes(id) && !sizes[seat]) reason = '请先立起手牌';
-  else if ([4, 6, 10, 11, 14].includes(id) && !wallCount) reason = '牌墙为空';
-  else if (id === 7 && hasWild) reason = '手中有百搭牌';
-  else if (id === 15 && !normal) reason = '没有普通手牌';
+  if ([0, 4, 5, 6, 7, 14, 15].includes(id) && allin[seat]) reason = '已处于 ALL IN 状态';
+  else if (id < 4 && !targets.length) {
+    const opponents = members.filter((s) => s !== seat);
+    if (!opponents.length) reason = '暂无在线对手';
+    else if (opponents.every((s) => allin[s])) reason = '对手均已 ALL IN';
+    else if (id === 2 && eligible.some((s) => s !== seat)) reason = '目标手牌均已永久明置';
+    else reason = '无合法目标';
+  } else if (id === 13 && eligible.length < 2) reason = '可换牌玩家不足 2 人';
+  else if ([9, 16, 17].includes(id) && members.length < 2) reason = '暂无在线对手';
+  else if ([4, 5, 6, 7, 14, 15, 17].includes(id) && !sizes[seat]) reason = '没有立起的手牌';
+  else if ([4, 6, 10, 11, 14].includes(id) && !wallCount) reason = '牌堆剩余牌数不足';
+  else if (id === 7 && hasWild) reason = '手中含有百搭牌';
+  else if (id === 15 && !normal) reason = '手中仅有百搭牌';
   return { targets, reason };
 }

@@ -424,12 +424,21 @@ export function createTactics({ seat, tiles, project, event, inform, label }) {
       });
       full(cards[id], b);
     });
-    const go = button(panelNode, '确定加入', () => event('SKILL_CONFIRM', { index: picked }), 'primarySkill');
+    const go = button(
+      panelNode,
+      '确定加入',
+      () => {
+        go.disabled = true;
+        list.inert = true;
+        event('SKILL_CONFIRM', { index: picked });
+      },
+      'primarySkill',
+    );
     go.disabled = true;
   }
   function gain(next) {
     prepare('gainPanel');
-    makeHeader(panelNode, '无中生有', next.gained ? '已加入技能槽' : '获得两张技能牌');
+    makeHeader(panelNode, '无中生有', next.gained ? '获得两张技能牌' : '正在获得技能牌');
     const list = el(panelNode, 'div', 'draftList');
     for (const id of next.gained || [null, null]) {
       const c = el(list, 'div', 'gift');

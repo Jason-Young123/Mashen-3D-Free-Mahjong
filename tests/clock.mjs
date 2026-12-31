@@ -81,9 +81,11 @@ test('normal deal and purple draws enforce allin per player, including after use
   send(0, 'PLAY', { card: 18 });
   assert(!game.snapshot(0).draft.includes(7));
   send(0, 'CONFIRM', { index: 0 });
+  t.mock.timers.tick(1250);
   send(0, 'PLAY', { card: 19 });
   assert(!game.snapshot(0).gained.includes(7));
   t.mock.timers.tick(3900);
+  t.mock.timers.tick(1250);
   assert(!game.snapshot(0).mine.includes(7));
   members.splice(1);
   start();
@@ -100,6 +102,9 @@ test('temporary → permanent overlap, stale packets, timers from previous round
   send(0, 'CONFIRM', { target: 1, epoch: old });
   assert(game.state.active);
   send(0, 'CONFIRM', { target: 1 });
+  assert.equal(game.state.active.phase, 'revealing');
+  assert(!ts.d.publicFace);
+  tick(1100);
   assert(ts.d.publicFace);
   tick(30000);
   assert(!ts.d.openUntil && ts.d.publicFace);
@@ -232,7 +237,7 @@ test('知己知彼+ merges multiple opponents and ignores offline, empty and sel
   assert.deepEqual(probe(), [false, false, false]);
 });
 
-test('empty wall discard and immediate reveal send the correct face once, only to the actor', (t) => {
+test('empty wall discard and timed reveal send the correct face once, only to the actor', (t) => {
   const { send, ts, game, messages, moves, tick } = room(t);
   ts.d.value = 1;
   send(0, 'PLAY', { card: 1 });
@@ -251,6 +256,7 @@ test('empty wall discard and immediate reveal send the correct face once, only t
   ts.e.wild = true;
   send(0, 'PLAY', { card: 2 });
   send(0, 'CONFIRM', { target: 1 });
+  tick(1100);
   assert(ts.e.publicFace);
   assert.equal(messages[0].result.face, 34);
   assert(messages.slice(1).every((m) => !m.result && m.flash.target === 1));
@@ -352,4 +358,67 @@ test('one-tile players exchange, empty and locked seats never block', (t) => {
     [2, 0, 'f'],
     [0, 2, 'a'],
   ]);
+});
+
+for (const card of [18, 19]) {
+  test('pending purple cards are private, reserved and enter the rack only on landing ' + card, (t) => {
+    const { game, tick, send, start } = room(t);
+    send(0, 'PLAY', { card });
+    const before = [...game.snapshot(0).mine];
+    const draft = game.snapshot(0).draft;
+    if (card === 18) send(0, 'CONFIRM', { index: 2 });
+    else {
+      tick(3899);
+      assert.deepEqual(game.snapshot(0).mine, before);
+      assert.equal(game.state.active.phase, 'gain');
+      tick(1);
+    }
+    assert.equal(game.state.active.phase, 'delivery');
+    const gifts = game.snapshot(0).gained;
+    if (card === 18) assert.deepEqual(gifts, [draft[2]]);
+    else assert.equal(gifts.length, 2);
+    assert(!game.snapshot(1).gained);
+    send(0, 'CONFIRM', { index: 1 });
+    tick(1249);
+    assert.equal(game.snapshot(1).counts[0], before.length);
+    assert.deepEqual(game.snapshot(0).mine, before);
+    tick(1);
+    assert(!game.state.active);
+    assert.deepEqual([...game.snapshot(0).mine].sort(), before.concat(gifts).sort());
+    assert.equal(game.snapshot(2).counts[0], before.length + gifts.length);
+    start();
+    send(0, 'PLAY', { card });
+    if (card === 18) send(0, 'CONFIRM', { index: 1 });
+    else tick(3900);
+    start();
+    tick(1300);
+    assert.deepEqual(game.snapshot(0).mine, order);
+  });
+}
+
+test('disabled cards explain the current blocker without changing eligibility', () => {
+  const ctx = {
+    seat: 0,
+    members: [0, 1],
+    sizes: [2, 2],
+    allin: [false, false],
+    hasWild: false,
+    normal: true,
+    exposable: [true, true],
+    wallCount: 1,
+  };
+  const why = (id, patch) => eligibility(id, { ...ctx, ...patch }).reason;
+  for (const id of order) assert.equal(why(id), '');
+  assert.equal(why(0, { sizes: [2, 1] }), '无合法目标');
+  assert.equal(why(2, { exposable: [true, false] }), '目标手牌均已永久明置');
+  assert.equal(why(1, { allin: [false, true] }), '对手均已 ALL IN');
+  assert.equal(why(9, { members: [0] }), '暂无在线对手');
+  assert.equal(why(13, { sizes: [2, 0] }), '可换牌玩家不足 2 人');
+  assert.equal(why(7, { hasWild: true }), '手中含有百搭牌');
+  assert.equal(why(4, { sizes: [0, 2] }), '没有立起的手牌');
+  assert.equal(why(15, { normal: false }), '手中仅有百搭牌');
+  for (const id of [0, 4, 5, 6, 7, 14, 15])
+    assert.equal(why(id, { allin: [true, false] }), '已处于 ALL IN 状态');
+  for (const id of [4, 6, 10, 11, 14]) assert.equal(why(id, { wallCount: 0 }), '牌堆剩余牌数不足');
+  assert.equal(why(1, { wallCount: 0 }), '');
 });

@@ -35,7 +35,15 @@ const phases = [
   'draft',
   'gain',
 ];
-const duration = { stars: 3000, allin: 3000, gain: 3900, shuffle: 1900, spin: 5000 };
+const duration = {
+  stars: 3000,
+  allin: 3000,
+  gain: 3900,
+  delivery: 1250,
+  revealing: 1100,
+  shuffle: 1900,
+  spin: 5000,
+};
 export function createSkills({
   online,
   hand = () => [],
@@ -145,9 +153,11 @@ export function createSkills({
     }
     return ret;
   }
+  function reserve(ids) {
+    for (const id of ids) stock.splice(stock.indexOf(id), 1);
+  }
   function award(s, ids) {
     for (const id of ids) {
-      stock.splice(stock.indexOf(id), 1);
       if (id === 7) received[s] = true;
       slots[s].push(id);
     }
@@ -190,7 +200,11 @@ export function createSkills({
           if (testEast && s === 0) {
             slots[s] = [...order];
             received[s] = true;
-          } else award(s, options(s, initialCount));
+          } else {
+            const dealt = options(s, initialCount);
+            reserve(dealt);
+            award(s, dealt);
+          }
         }
     sync();
   }
@@ -209,11 +223,22 @@ export function createSkills({
       a.started = Date.now();
       timer = setTimeout(() => {
         if (epoch !== state.epoch) return;
+        if (a.phase === 'gain') return deliver(a);
+        if (a.phase === 'delivery') award(a.actor, gained);
+        if (a.phase === 'revealing') {
+          light([blind], true, a.target);
+          return finish({ actor: a.actor, target: a.target, card: a.card, id: a.id });
+        }
         if (a.phase === 'spin') state.effect = a.choices[a.winner];
         if (a.phase === 'shuffle') move({ kind: 'exchange', swaps: matchExchange(picks, shuffle) });
         finish();
       }, duration[a.phase]);
     }
+  }
+  // Incoming cards stay outside the deck and all hands until the flight ends.
+  function deliver(a) {
+    transition({ ...a, phase: 'delivery', flightMs: duration.delivery });
+    sync();
   }
   function finish(flash = null, refund = false) {
     const a = state.active;
@@ -284,10 +309,10 @@ export function createSkills({
       shuffle(stock);
       if (id === 18) {
         draft = options(seat, 3);
-        for (const k of draft) stock.splice(stock.indexOf(k), 1);
+        reserve(draft);
       } else {
         gained = options(seat, 2);
-        award(seat, gained);
+        reserve(gained);
       }
     }
     sync();
@@ -336,8 +361,12 @@ export function createSkills({
     }
     const ids = shuffle(hand(target).filter((k) => a.card !== 2 || !tile(k).publicFace));
     if (!ids.length) return finish(null, true);
-    if (a.card === 2) blind = ids[0];
-    light(ids.slice(0, a.card === 2 ? 1 : Math.ceil(ids.length / 2)), a.card === 2, target);
+    if (a.card === 2) {
+      blind = ids[0];
+      transition({ ...a, phase: 'revealing' });
+      return sync();
+    }
+    light(ids.slice(0, Math.ceil(ids.length / 2)), false, target);
     finish({ actor: a.actor, target, card: a.card, id: a.id });
   }
   function pickOpponent(a, msg) {
@@ -571,10 +600,11 @@ export function createSkills({
         return resolveMove(a, m);
       case 'draft': {
         if (!Number.isInteger(m.index) || draft[m.index] == null) return;
-        stock.push(...draft);
-        award(s, [draft[m.index]]);
+        gained = [draft[m.index]];
+        stock.push(...draft.filter((_, i) => i !== m.index));
+        draft = [];
         shuffle(stock);
-        return finish();
+        return deliver(a);
       }
       case 'head': {
         const list = wallHead(stacks(wall()), m.head, m.direction);

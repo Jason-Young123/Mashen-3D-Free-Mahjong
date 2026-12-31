@@ -1,3 +1,5 @@
+import { createDelivery } from './delivery.js';
+import { createHandPulse } from './hand-pulse.js';
 import { wallTiles } from '../../src/wall-placement.js';
 import { cards, faceName, eligibility, cancelLocked, canAccess } from './catalog.js';
 import { art, full, paintTile } from './faces.js';
@@ -15,11 +17,14 @@ function element(tag, cls, parent, text) {
   return node;
 }
 export function createSkillUI({ seat, send, players, tiles, project, inform, expireReveals }) {
+  const pulse = createHandPulse(project);
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const ink = createInk(),
     lights = createSpotlight(project);
   const boards = document.querySelector('#scoreboards');
   const deal = element('button', 'dealSkills', document.body);
   const rack = element('div', 'skillRack');
+  const delivery = createDelivery(rack, reduced);
   const hud = element('div', 'skillHud', document.body);
   const resultIcon = element('i', 'mahjongGlyph resultIcon', hud);
   resultIcon.hidden = true;
@@ -223,6 +228,16 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
   }
   const hover = element('div', 'rackZoom', document.body);
   hover.hidden = true;
+  // The slot scales on hover. Reserve space for the longer explanations
+  // before the transition ends, including when cards overlap.
+  function placeReason(play) {
+    const r = play.getBoundingClientRect();
+    play.classList.toggle('reasonLeft', innerWidth - r.right < 184 && r.left > innerWidth - r.right);
+  }
+  window.addEventListener('resize', () => {
+    const play = rack.querySelector('.skillSlot:hover .skillPlay, .skillSlot:focus-within .skillPlay');
+    if (play) placeReason(play);
+  });
   function hoverCard(slot, card) {
     if (rack.inert || modal.open) return;
     const r = slot.getBoundingClientRect();
@@ -256,7 +271,14 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
         const play = element('button', 'skillPlay', slot);
         element('span', '', play, '打出');
         play.setAttribute('aria-label', '打出' + card.name);
-        slot.onpointerenter = () => hoverCard(slot, card);
+        const hint = element('small', 'playReason', play);
+        hint.id = 'playReason-' + rack.childElementCount;
+        for (const control of [thumb, play]) control.setAttribute('aria-describedby', hint.id);
+        slot.onfocusin = () => placeReason(play);
+        slot.onpointerenter = () => {
+          placeReason(play);
+          hoverCard(slot, card);
+        };
         slot.onpointerleave = () => (hover.hidden = true);
         thumb.onclick = (e) => {
           hover.hidden = true;
@@ -265,7 +287,10 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
             const bar = element('div', 'archiveNav', modal);
             bar.onclick = (ev) => ev.stopPropagation();
             element('button', '', bar, '收起').onclick = () => clearDetail();
-            const tap = element('button', 'touchPlay', bar, play.disabled ? play.title : '打出');
+            const note = element('small', 'tapReason', bar, hint.textContent);
+            note.id = 'touchPlayReason';
+            const tap = element('button', 'touchPlay', bar, '打出');
+            tap.setAttribute('aria-describedby', note.id);
             tap.disabled = play.disabled;
             tap.onclick = () => {
               clearDetail();
@@ -341,14 +366,16 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
       const id = state.mine[i];
       const reason = state.active ? '技能结算中' : eligibility(id, context).reason;
       b.disabled = !!reason;
-      b.title = reason || '打出' + cards[id].name;
+      const hint = b.querySelector('.playReason');
+      if (hint.textContent !== reason) hint.textContent = reason;
       const tap =
         modal.open &&
         origin === b.parentElement.querySelector('.skillThumb') &&
         modal.querySelector('.touchPlay');
       if (tap) {
         tap.disabled = b.disabled;
-        tap.textContent = reason || '打出';
+        const note = modal.querySelector('.tapReason');
+        if (note.textContent !== reason) note.textContent = reason;
       }
     });
   }
@@ -442,7 +469,7 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
       ['gain', 'shuffle', 'spin'].includes(a.phase) ||
       (a.phase === 'swap' && a.targets.includes(seat)) ||
       (a.phase === 'draw' && a.drawer === seat) ||
-      (mine && !['choose', 'discard', 'draw', 'stars', 'allin', 'swap'].includes(a.phase));
+      (mine && !['choose', 'discard', 'draw', 'stars', 'allin', 'swap', 'revealing'].includes(a.phase));
     timer.hidden = !a?.deadline;
     if (!a) return;
     title.textContent =
@@ -459,6 +486,8 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
             : '选中 ' + label(target) + '，请确认'
           : '正在选择目标',
         pick: '正在挑选对方手牌',
+        revealing: '正在随机选取手牌',
+        delivery: '技能牌正在入槽',
         discard: '弃牌入河',
         give: '正在挑选交回的手牌',
         draw: a.card === 5 ? '正在选择河牌' : a.card === 4 ? '正在选择补摸位置' : '等待对方指定牌头补摸',
@@ -602,7 +631,8 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
       target = chosen = flash = null;
     }
     if (target != null && !state.active?.targets.includes(target)) target = null;
-    if (state.active && (reset || prior?.active?.id !== state.active.id)) cast(state.active);
+    if (state.active && (reset || prior?.active?.id !== state.active.id) && state.active.phase !== 'delivery')
+      cast(state.active);
     if (next.flash) {
       flash = next.flash;
       if (!result)
@@ -624,9 +654,15 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
     }
     if (next.active?.target === seat && prior?.active?.phase === 'choose')
       inform(label(next.active.actor) + ' 对你发动了「' + cards[next.active.card].name + '」', 2100);
+    if (next.active?.phase === 'delivery') {
+      hover.hidden = true;
+      if (next.active.actor === seat && modal.open) clearDetail();
+    }
+    delivery.prepare(next, reset);
     tactics.update(next, reset);
     renderCards(!reset && !prior?.dealt && state.dealt);
     decorate();
+    delivery.start(next);
     renderHud();
   }
   function intercept(id) {
@@ -664,7 +700,7 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
         a &&
         ['select', 'draw', 'give', 'swap', 'head'].includes(a.phase) &&
         (a.phase === 'swap'
-          ? a.targets.includes(seat)
+          ? a.targets.includes(seat) && !state.submitted.includes(seat)
           : a.phase === 'draw'
             ? a.drawer === seat
             : a.actor === seat) &&
@@ -676,6 +712,8 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
             ? t?.area === 'wall'
             : (t?.handSeat === seat && !(a.card === 15 && t.wild)) ||
               ([6, 14].includes(a.card) && t?.area === 'wall'));
+      pulse(state, tiles(), nowServer(), reduced.matches);
+      history.frame();
       lights(a, valid ? hover : null, tactics.selected());
       tactics.frame();
     },

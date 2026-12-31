@@ -26,11 +26,11 @@ const DICE_FACE_VALUES = [6, 1, 2, 5, 3, 4];
 const DICE_FACE_NORMALS = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, -1)];
 const DICE_UP = new THREE.Vector3(0, 1, 0);
 const params = new URLSearchParams(location.search);
-const mySeat = Number(params.get('seat'));
-const myName = params.get('name') || '玩家';
-const myAvatar = params.get('avatar') || '';
-const sessionId = params.get('session') || '';
-if (!Number.isInteger(mySeat) || mySeat < 0 || mySeat > 3 || !sessionId || !myAvatar) {
+const roomCode = params.get('room');
+const profileKey = 'mashen:seat:' + roomCode;
+const { seat:mySeat, sessionId, room:initialRoom } = JSON.parse(sessionStorage.getItem(profileKey) || '{}');
+let room = initialRoom;
+if (!Number.isInteger(mySeat) || mySeat < 0 || mySeat > 3 || !sessionId || room?.code !== roomCode) {
   location.replace('/');
   throw new Error('无效的座位或会话信息');
 }
@@ -1309,6 +1309,12 @@ function clearTileMeshes() {
 }
 
 function applyTableState(snapshot) {
+  room = snapshot.room;
+  document.querySelector('#skillGuide').hidden = !room.skills;
+  document.querySelectorAll('.skillHelp').forEach(el => el.hidden = !room.skills);
+  document.querySelector('#dealSize').textContent = room.initialCount;
+  statusEl.title = [room.mode === 'standard' ? '国标麻将' : '川麻', room.skills ? '起手技能牌 ' + room.initialCount + ' 张' : '普通局'].join(' · ');
+  document.title = '麻神 · ' + (room.mode === 'standard' ? '国标麻将' : '川麻') + ' · ' + room.code;
   clearTileMeshes();
   waitRemainingCounts = Array.isArray(snapshot.waitRemainingCounts) && snapshot.waitRemainingCounts.length === 34
     ? snapshot.waitRemainingCounts : Array(34).fill(0);
@@ -1332,7 +1338,7 @@ function applyTableState(snapshot) {
   updateHandZoneGuides();
   updateHandStatus();
   renderScoreboards();
-  setStatus(`已连接 · ${players.filter(Boolean).length}/4 人在线`, true);
+  setStatus(`房间 ${room.code} · ${players.filter(Boolean).length}/${room.capacity} 人`, true);
 }
 
 function expireReveals(now) {
@@ -1401,7 +1407,7 @@ function applyTileUpdate(tile) {
 function updatePlayers(nextPlayers) {
   players = nextPlayers || players;
   renderScoreboards();
-  setStatus(`已连接 · ${players.filter(Boolean).length}/4 人在线`, true);
+  setStatus(`房间 ${room.code} · ${players.filter(Boolean).length}/${room.capacity} 人`, true);
 }
 
 function connect() {
@@ -1409,7 +1415,7 @@ function connect() {
   ws = new WebSocket(`${protocol}//${location.host}/ws`);
   ws.addEventListener('open', () => {
     connected = true; setStatus('已连接 · 正在加入座位', true);
-    send({ type: 'JOIN', seat: mySeat, name: myName, avatar: myAvatar, sessionId });
+    send({ type: 'JOIN', code: roomCode, seat: mySeat, sessionId });
   });
   ws.addEventListener('message', (event) => {
     const message = JSON.parse(event.data);
@@ -1463,7 +1469,8 @@ function connect() {
     } else if (message.type === 'NOTICE') {
       showToast(message.message || '当前操作无法执行');
     } else if (message.type === 'LEAVE_OK') {
-      location.href = '/';
+      sessionStorage.removeItem(profileKey);
+      location.replace('/');
     } else if (message.type === 'NEXT_ROUND_PROGRESS') {
       closeScoreEditor();
       showNextRoundDialog({ proposalId: message.proposalId, requesterSeat: message.requesterSeat, requesterName: message.requesterName, approvals: message.approvals || [], required: message.required, change: message.change });
@@ -1504,6 +1511,7 @@ function connect() {
       updateMatchingHighlights();
       showToast(message.message || '操作未成功');
     } else if (message.type === 'ERROR') {
+      loader.classList.add('hide');
       showToast(message.message || '加入失败', 2500);
       setTimeout(() => location.replace('/'), 1800);
     }
@@ -2149,6 +2157,12 @@ const skillProjection = {
   scene:()=>scene,
   camera:()=>camera,
   center:()=>projectToScreen(new THREE.Vector3(0,TABLE_TOP+2.2,0)),
+  hand(seat) {
+    const {x,z} = handPosition(seat, 0, 1);
+    const point = new THREE.Vector3(x, TABLE_TOP + TILE_H + .1, z).project(camera);
+    if (point.z < -1 || point.z > 1) return null;
+    return [(point.x + 1) * innerWidth / 2, (1 - point.y) * innerHeight / 2];
+  },
   key:()=>camera.matrixWorld.elements.join(',')+handGuideCounts.join(','),
   tile(id) {
     const mesh=tileMeshes.get(id);
@@ -2164,7 +2178,7 @@ const skillProjection = {
 
 async function main() {
   initScene();
-  [tileFactory] = await Promise.all([createTileFactory(renderer),loadFaces()]);
+  [tileFactory] = await Promise.all([createTileFactory(renderer),room.skills ? loadFaces() : null]);
   // Prepare the shared dashed geometry and shader before the first pickup.
   dropPreview = makeDropPreview();
   const slot = new LineSegments2(dropPreview.wallOutline, dropPreview.wallMaterial);

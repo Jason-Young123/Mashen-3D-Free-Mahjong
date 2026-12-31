@@ -1,6 +1,6 @@
 import { wallTiles } from '../../src/wall-placement.js';
-import { cards, eligibility, cancelLocked, canAccess } from './catalog.js';
-import { art, full } from './faces.js';
+import { cards, faceName, eligibility, cancelLocked, canAccess } from './catalog.js';
+import { art, full, paintTile } from './faces.js';
 import { guide } from './guide.js';
 import { createHistory } from './history.js';
 import { createTactics } from './tactics.js';
@@ -21,6 +21,9 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
   const deal = element('button', 'dealSkills', document.body);
   const rack = element('div', 'skillRack');
   const hud = element('div', 'skillHud', document.body);
+  const resultIcon = element('i', 'mahjongGlyph resultIcon', hud);
+  resultIcon.hidden = true;
+  let result, resultTimer;
   const timer = element('b', 'seconds', hud);
   const text = element('div', 'skillInstruction', hud);
   const title = element('strong', '', text),
@@ -109,7 +112,7 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
     modal.scrollTop = 0;
     detailMotion = zoom(true);
   }
-  const book = guide(element, inspect);
+  const book = guide(element, inspect, () => state?.initialCount);
   const history = createHistory(project, (ids, i, s) => {
     function open(index) {
       if (state?.active) return;
@@ -320,7 +323,7 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
   }
   function available() {
     renderAlarms(nowServer());
-    if (!state?.dealt) return;
+    if (!state?.enabled || !state.dealt) return;
     const all = [...tiles().values()];
     const hs = [0, 1, 2, 3].map((s) => all.filter((t) => (t.handSeat ?? t.fromHand) === s));
     const context = {
@@ -349,7 +352,7 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
     });
   }
   function decorate() {
-    if (!state) return;
+    if (!state?.enabled) return;
     available();
     const a = state.active;
     // Scoreboards are rebuilt on join/leave as well as on phase changes.
@@ -410,6 +413,29 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
       ' / ' +
       players().filter((p) => p?.connected).length;
     const mine = a?.actor === seat;
+    const hit =
+      mine && a.phase === 'draw' && Number.isInteger(state.drawn)
+        ? { card: a.card, face: state.drawn, target: a.target }
+        : !a && result;
+    hud.classList.toggle('withResult', !!hit);
+    resultIcon.hidden = !hit;
+    if (hit) {
+      // Clear background-image overrides when an ordinary tile follows a wild.
+      resultIcon.removeAttribute('style');
+      resultIcon.removeAttribute('aria-label');
+      paintTile(resultIcon, hit.face);
+      hud.hidden = false;
+      hud.dataset.color = 'blue';
+      ok.hidden = cancel.hidden = timer.hidden = true;
+      title.textContent = cards[hit.card].name + ' · ' + label(hit.target);
+      const action = ['抽中', a ? '选中' : '已弃置', '已永久明置'][hit.card];
+      help.textContent =
+        action +
+        '　' +
+        faceName(hit.face) +
+        (a ? '　·　等待对方补摸' : hit.card === 0 ? '　·　无手牌可换，已归还' : '');
+      return;
+    }
     hud.hidden =
       !a ||
       ['gain', 'shuffle', 'spin'].includes(a.phase) ||
@@ -501,6 +527,19 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
     else if (prior?.active?.phase === 'reorder' && prior.active.actor === seat)
       wallGuardUntil = performance.now() + 350;
     state = next;
+    if (reset || next.active || next.result) {
+      clearTimeout(resultTimer);
+      result = null;
+    }
+    if (!reset && next.result?.actor === seat) {
+      result = next.result;
+      resultTimer = setTimeout(() => {
+        result = null;
+        renderHud();
+      }, 3200);
+    }
+    if (reset) lights.reset();
+    lights.target(next.active || next.flash);
     if (next.active && modal.dataset.history) clearDetail();
     history.update(next);
     if (reset || next.active) hu.close();
@@ -525,15 +564,16 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
     if (state.active && (reset || prior?.active?.id !== state.active.id)) cast(state.active);
     if (next.flash) {
       flash = next.flash;
-      inform(
-        label(flash.actor) +
-          ' 对' +
-          (seat === flash.target ? '你' : label(flash.target)) +
-          '发动了「' +
-          cards[flash.card].name +
-          '」',
-        2400,
-      );
+      if (!result && !(flash.card === 1 && flash.target === seat))
+        inform(
+          label(flash.actor) +
+            ' 对' +
+            (seat === flash.target ? '你' : label(flash.target)) +
+            '发动了「' +
+            cards[flash.card].name +
+            '」',
+          2400,
+        );
       setTimeout(() => {
         if (flash === next.flash) {
           flash = null;
@@ -541,7 +581,7 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
         }
       }, 1800);
     }
-    if (next.active?.target === seat && prior?.active?.phase === 'choose')
+    if (next.active?.target === seat && prior?.active?.phase === 'choose' && next.active.phase !== 'give')
       inform(label(next.active.actor) + ' 对你发动了「' + cards[next.active.card].name + '」', 2100);
     tactics.update(next, reset);
     renderCards(!reset && !prior?.dealt && state.dealt);

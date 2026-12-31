@@ -41,6 +41,9 @@ export function createSkills({
   identity = (s) => s,
   privateTiles,
   move,
+  enabled = true,
+  initialCount = 6,
+  honors = true,
   testEast = false,
 }) {
   let state,
@@ -57,18 +60,24 @@ export function createSkills({
     blind,
     received;
   const expiryTimers = new Set();
-  function reset() {
+  function dispose() {
     clearTimeout(timer);
     for (const t of expiryTimers) clearTimeout(t);
     expiryTimers.clear();
-    stock = shuffle(cards.flatMap((c) => Array(c.copies).fill(c.id)));
+  }
+  function reset() {
+    dispose();
+    stock = enabled ? shuffle(cards.flatMap((c) => Array(c.copies).fill(c.id))) : [];
     slots = Array(4).fill(null);
     received = Array(4).fill(false);
     if (testEast) for (const id of order) stock.splice(stock.indexOf(id), 1);
     privateMarks = new Map();
     clearChoices();
     state = {
-      dealt: false,
+      enabled,
+      initialCount,
+      honors,
+      dealt: !enabled,
       ready: [],
       active: null,
       epoch: ++sequence,
@@ -101,14 +110,19 @@ export function createSkills({
             ...(preview.length ? { preview: preview.map(faceId) } : {}),
             ...(draft.length ? { draft } : {}),
             ...(gained.length ? { gained } : {}),
-            ...(blind && a.card === 0 ? { drawn: faceId(tile(blind)) } : {}),
+            ...(blind && (a.card === 0 || a.card === 1) ? { drawn: faceId(tile(blind)) } : {}),
           }
         : {}),
       ...(a?.phase === 'swap' ? { submitted: [...picks.keys()], locked: picks.get(s) || [] } : {}),
     };
   }
-  function sync(flash = null) {
-    for (const s of online()) publish(s, { type: 'SKILLS', ...snapshot(s), flash });
+  function sync(flash = null, result = null) {
+    for (const s of online()) {
+      const message = { type: 'SKILLS', ...snapshot(s), flash };
+      // The trajectory is public. The selected face never enters shared skill state.
+      if (result?.actor === s) message.result = result;
+      publish(s, message);
+    }
   }
   function options(s, n) {
     let all = received[s];
@@ -130,6 +144,7 @@ export function createSkills({
     slots[s].sort(sortCards);
   }
   function refresh(left = null) {
+    if (!enabled) return;
     const members = online();
     state.ready = state.ready.filter((s) => members.includes(s));
     const a = state.active;
@@ -159,7 +174,7 @@ export function createSkills({
           if (testEast && s === 0) {
             slots[s] = [...order];
             received[s] = true;
-          } else award(s, options(s, 6));
+          } else award(s, options(s, initialCount));
         }
     sync();
   }
@@ -195,9 +210,15 @@ export function createSkills({
       }
       notice(a.actor, '未结算，技能牌已退回');
     } else state.played[a.actor].push(a.card);
+    // Capture the real face before clearing the selection, including one-step
+    // reveals, a wall with no replacement, and a draw completed immediately.
+    const result =
+      !refund && blind && (a.card === 1 || a.card === 2 || (a.card === 0 && a.phase === 'choose'))
+        ? { actor: a.actor, target: a.target, card: a.card, face: faceId(tile(blind)) }
+        : null;
     clearChoices();
     transition(null);
-    sync(flash);
+    sync(flash, result);
   }
   function start(seat, id) {
     const i = slots[seat]?.indexOf(id) ?? -1;
@@ -253,8 +274,20 @@ export function createSkills({
     sync();
   }
   function query(a, index) {
-    const card = a.card,
-      faces = card === 17 ? skillHand(card, hand(a.actor).map(tile)).map(faceId) : [];
+    const card = a.card;
+    if (card === 17) {
+      // Merge waits here. No individual opponent or winning count goes over the wire.
+      const faces = skillHand(card, hand(a.actor).map(tile)).map(faceId);
+      const danger = new Set();
+      if (state.effect !== 9) {
+        for (const seat of online()) {
+          if (seat === a.actor || !hand(seat).length) continue;
+          for (const wait of getMahjongWaits(hand(seat).map(tile), null, state.wild).waits)
+            danger.add(faceId(wait));
+        }
+      }
+      return { card, faces, risk: faces.map((face) => danger.has(face)) };
+    }
     const rows = [1, 2, 3].map((offset) => {
       const seat = (a.actor + offset) % 4;
       const live = online().includes(seat);
@@ -263,12 +296,7 @@ export function createSkills({
       if (card === 8) return { seat, answer: held.some((t) => faceId(t) === index) ? '有' : '无' };
       if (card === 9) return { seat, answer: held.filter((t) => t.type === suits[index]).length + ' 张' };
       const r = getMahjongWaits(held, null, state.wild);
-      if (card === 16) return { seat, answer: r.status === 'TENPAI' ? '听牌' : '未听' };
-      const danger = new Set(r.waits.map(faceId));
-      return {
-        seat,
-        risk: faces.map((face) => state.effect !== 9 && danger.has(face)),
-      };
+      return { seat, answer: r.status === 'TENPAI' ? '听牌' : '未听' };
     });
     if (card === 8) {
       const list = wall();
@@ -277,7 +305,7 @@ export function createSkills({
         answer: !list.length ? '0' : list.some((t) => faceId(t) === index) ? '有' : '无',
       });
     }
-    return { card, index, rows, ...(card === 17 ? { faces } : {}) };
+    return { card, index, rows };
   }
   function select(target) {
     const a = state.active;
@@ -285,20 +313,20 @@ export function createSkills({
     a.target = target;
     const ids = shuffle(hand(target).filter((k) => a.card !== 2 || !tile(k).publicFace));
     if (!ids.length) return finish(null, true);
+    const hit = { actor: a.actor, target, card: a.card, id: a.id };
+    if (a.card <= 2) blind = ids[0];
     if (a.card === 2 || a.card === 3) {
       light(ids.slice(0, a.card === 2 ? 1 : Math.ceil(ids.length / 2)), a.card === 2, target);
-      return finish({ actor: a.actor, target, card: a.card, id: a.id });
+      return finish(hit);
     }
-    blind = ids[0];
     if (!a.card && !hand(a.actor).length) {
-      notice(a.actor, '没有可以交回的手牌，抽中的牌原样归还');
-      return finish();
+      return finish(hit);
     }
     if (a.card === 1 && !wall().length) {
-      move({ seat: target, kind: 'discard', ids: [blind] });
+      if (!move({ seat: target, kind: 'discard', ids: [blind] })) return finish(null, true);
       state.safe = true;
       notice(target, '牌墙已空，仅弃置，不补摸');
-      return finish();
+      return finish(hit);
     }
     transition({ ...a, phase: a.card === 0 ? 'give' : 'draw' });
     sync();
@@ -406,7 +434,7 @@ export function createSkills({
     sync();
   }
   function handle(s, m) {
-    if (m.epoch !== state.epoch) return;
+    if (!enabled || m.epoch !== state.epoch) return;
     if (!state.dealt) {
       if (m.type === 'SKILL_READY') {
         if (!state.ready.includes(s)) state.ready.push(s);
@@ -473,6 +501,7 @@ export function createSkills({
         if (
           !Number.isInteger(m.index) ||
           m.index < 0 ||
+          (!honors && (a.card === 8 ? (m.index >= 27 && m.index < 34) || m.index === 37 : m.index === 3)) ||
           m.index >= (a.card === 8 ? (state.wild ? 38 : 34) : 4)
         )
           return;
@@ -488,6 +517,7 @@ export function createSkills({
   return {
     handle,
     reset,
+    dispose,
     refresh,
     snapshot,
     discard() {

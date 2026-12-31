@@ -8,7 +8,7 @@ import { cards, faceId, skillHand } from '../public/assets/skills/catalog.js';
 import { handPosition } from '../public/src/tile-placement.js';
 const port = 24000 + Math.floor(Math.random() * 13000);
 const child = spawn(process.execPath, ['server.js'], {
-  env: { ...process.env, MASHEN_TEST_EAST: '1', PORT: String(port) },
+  env: { ...process.env, NODE_ENV: 'test', MASHEN_TEST_EAST: '1', PORT: String(port) },
   stdio: ['ignore', 'pipe', 'inherit'],
 });
 const peers = [];
@@ -19,6 +19,7 @@ async function until(fn, reason, timeout = 3000) {
     await pause(8);
   }
 }
+let code;
 async function join(s) {
   const socket = new WebSocket('ws://127.0.0.1:' + port + '/ws');
   const p = {
@@ -42,7 +43,13 @@ async function join(s) {
     p.messages.push(m);
   });
   await once(socket, 'open');
-  p.send('JOIN', { seat: s, name: '玩家' + s, avatar: ['🐼', '🐻', '🐱', '🐸'][s], sessionId: 'user-' + s });
+  if (code) p.send('ROOM_LOOKUP', { code });
+  else p.send('ROOM_CREATE', { config: { mode: 'standard', skills: true, initialCount: 6, capacity: 4 } });
+  await until(() => p.messages.some((m) => m.type === 'LOBBY_STATE'), 'room');
+  code = p.messages.find((m) => m.type === 'LOBBY_STATE').room.code;
+  p.send('ROOM_RESERVE', { code, seat: s, name: '玩家' + s, avatar: ['🐼', '🐻', '🐱', '🐸'][s] });
+  await until(() => p.messages.some((m) => m.type === 'RESERVED'), 'seat');
+  p.send('JOIN', { code, ...p.messages.find((m) => m.type === 'RESERVED').profile });
   await until(() => p.state, 'join');
   return p;
 }
@@ -176,7 +183,7 @@ try {
     hand(a).map((id) => a.map.get(id)),
   ).map(faceId);
   assert.deepEqual(a.state.answer.faces, queryFaces);
-  assert.equal(a.state.answer.rows[0].risk.length, queryFaces.length);
+  assert.equal(a.state.answer.risk.length, queryFaces.length);
   await confirm();
   await play(10, 'head');
   await confirm({ head: top(), direction: 1 }, 'reorder');
@@ -222,12 +229,22 @@ try {
   await confirm({ ids: hand(a).slice(0, 1) });
   check();
   await play(1, 'choose');
+  const beforeBridge = hand(b);
   await confirm({ target: 1 }, 'draw');
+  const chosen = a.state.drawn;
+  const others = [b, c, d];
+  assert(Number.isInteger(chosen) && others.every((p) => p.state.drawn == null));
   await confirm({ head: top() }, null, b);
+  const removed = beforeBridge.find((id) => !hand(b).includes(id));
+  assert.equal(faceId(a.map.get(removed)), chosen);
+  assert.equal(a.state.result.face, chosen);
+  assert(others.every((p) => !p.state.result));
   check();
   await play(2, 'choose');
   await confirm({ target: 1 });
-  assert(hand(b).some((k) => b.map.get(k).publicFace));
+  const opened = hand(b).find((id) => b.map.get(id).publicFace);
+  assert.equal(a.state.result.face, faceId(b.map.get(opened)));
+  assert(others.every((p) => !p.state.result && p.state.flash?.target === 1));
   await play(3, 'choose');
   await confirm({ target: 2 });
   assert.equal(hand(c).filter((k) => c.map.get(k).openUntil).length, 2);

@@ -1,7 +1,7 @@
 import { gradeNames, order, cards, colors, colorNames, rules } from './catalog.js';
 import { art, paintTile } from './faces.js';
 
-export function guide(element, inspect) {
+export function guide(element, inspect, count) {
   const book = element('dialog', 'skillBook', document.body);
   const header = element('header', '', book);
   element('h2', '', header, '技能图鉴');
@@ -18,7 +18,7 @@ export function guide(element, inspect) {
       for (const [title, text] of [
         [
           '开局 · 20 种技能，63 张牌',
-          '全员点击分发。常规模式每人 6 张，东位测试模式发给东位每种各 1 张。紫卡从余牌中补给。每人每局至多领到一次 allin！',
+          `全员点击分发，本房间每人起手 ${count()} 张。紫卡从余牌中补给。每人每局至多领到一次 allin！`,
         ],
         [
           '出牌与查阅',
@@ -26,7 +26,7 @@ export function guide(element, inspect) {
         ],
         [
           '牌框品质',
-          '品质从低到高依次为普通、稀有、史诗。标题颜色表示技能类型，品质不改变抽取概率和技能效果。',
+          '品质从低到高依次为普通、精良、史诗。标题颜色表示技能类型，品质不改变抽取概率和技能效果。',
         ],
         [
           '手牌与明牌',

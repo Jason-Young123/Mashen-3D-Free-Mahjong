@@ -46,7 +46,7 @@ const wallGreen = green + '牌墙至少剩 1 张。';
 const other = '至少有一名在线对手。';
 const wall = '牌墙至少剩 1 张。';
 // Quality is visual only. The deck uses copies, never the grade.
-export const gradeNames = { plain: '普通', silver: '稀有', gold: '史诗' };
+export const gradeNames = { plain: '普通', silver: '精良', gold: '史诗' };
 const goldCards = new Set([7, 12, 13, 15, 17, 19]);
 const silverCards = new Set([0, 1, 3, 4, 5, 8, 10, 14, 18]);
 export const cards = [
@@ -133,9 +133,9 @@ export const cards = [
   [
     '知己知彼+',
     3,
-    '查看打出每种手牌时是否会向各家点炮。',
+    '查看每种手牌打出后是否会点炮。',
     other + '自己至少有 1 张立起手牌。',
-    '同名牌合并显示，其他玩家没有立起手牌时显示 /。',
+    '同名牌合并。任意一家可胡即显示点炮，不公开具体方位。',
   ],
   [
     '精挑细选',

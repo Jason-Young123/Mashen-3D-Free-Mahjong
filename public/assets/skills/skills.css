@@ -82,7 +82,7 @@
   display: block;
   width: 100%;
   aspect-ratio: 2 / 3;
-  background: url(skill-atlas.png) right bottom / calc(100% * 1984 / 418) calc(100% * 1978 / 627) no-repeat;
+  background: url(skill-back.png) center / 100% 100% no-repeat;
 }
 .skillSlot:hover {
   transform: translateY(-5px) scale(1.23);

@@ -47,24 +47,25 @@ export function createTactics({ seat, tiles, project, event, inform, label }) {
     panelNode.className = 'tactic ' + cls;
     panelNode.hidden = false;
   }
-  function launchQuery(wild) {
+  function launchQuery(wild, honors) {
     prepare();
     const exact = active.card === 8;
     makeHeader(
       panelNode,
       cards[active.card].name,
-      exact ? '点选牌名，查询各家手牌及牌墙' : '点选花色，查看其他三家的准确张数',
+      exact ? '点选牌名，查询各家手牌及牌墙' : '点选花色，查看其他玩家的准确张数',
     );
     const grid = el(panelNode, 'div', exact ? 'faceChoice' : 'suitChoice');
     const select = (index) => event('SKILL_CONFIRM', { index });
     if (exact) {
       for (let i = 0; i < (wild ? 38 : 34); i++) {
+        if (!honors && ((i >= 27 && i < 34) || i === 37)) continue;
         const b = button(grid, '', () => select(i));
         b.setAttribute('aria-label', faceName(i));
         tileArt(b, i);
       }
     } else {
-      suitNames.forEach((name, i) => {
+      suitNames.slice(0, honors ? 4 : 3).forEach((name, i) => {
         const b = button(grid, '', () => select(i));
         tileArt(b, [4, 13, 22, 31][i]);
         el(b, 'strong', '', name);
@@ -80,14 +81,13 @@ export function createTactics({ seat, tiles, project, event, inform, label }) {
       const table = el(report, 'table', 'danger');
       const row = el(table, 'tr', '');
       el(row, 'th', '', '手牌');
-      for (const r of m.rows) el(row, 'th', '', label(r.seat));
+      el(row, 'th', '', '综合判断');
       m.faces.forEach((face, i) => {
         const tr = el(table, 'tr', '');
         const name = el(tr, 'td', '');
         tileArt(name, face);
         el(name, 'span', '', faceName(face));
-        for (const r of m.rows)
-          el(tr, 'td', r.risk?.[i] ? 'dangerYes' : '', !r.risk ? '/' : r.risk[i] ? '点炮' : '安全');
+        el(tr, 'td', m.risk[i] ? 'dangerYes' : '', m.risk[i] ? '点炮' : '安全');
       });
     } else {
       if (m.index != null) el(report, 'h2', '', m.card === 8 ? faceName(m.index) : suitNames[m.index]);
@@ -553,7 +553,7 @@ export function createTactics({ seat, tiles, project, event, inform, label }) {
     if (active.actor !== seat) return;
     if (active.phase === 'draft') draft(next);
     if (active.phase === 'select' || active.phase === 'give') chooseTiles(next);
-    if (active.phase === 'query') launchQuery(next.wild);
+    if (active.phase === 'query') launchQuery(next.wild, next.honors);
     if (active.phase === 'report' && next.answer) answer(next.answer);
     if (active.phase === 'rules') chooseRules();
     if (active.phase === 'head') watch();

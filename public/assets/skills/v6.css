@@ -477,8 +477,9 @@ body:has(.tactic:not([hidden])) .globalRule {
 .danger i {
   width: 22px;
 }
+.danger th { width: 50%; }
 .tactic.matrix {
-  width: min(94vw, 590px);
+  width: min(94vw, 410px);
 }
 .matrix th,
 .matrix .primarySkill {
@@ -687,4 +688,18 @@ body.casting .gift {
 }
 .skillFace .rules {
   border-top: 1px solid #6b442b6b;
+}
+
+/* Private selection receipts reuse the announcement slot, never covering a second panel. */
+.skillHud .resultIcon[hidden] { display: none; }
+.skillHud.withResult { pointer-events: none; }
+.skillHud.withResult .resultIcon {
+  flex: none;
+  width: clamp(25px, 3.3vw, 34px);
+  margin-bottom: 3px;
+}
+.skillHud.withResult .skillInstruction span {
+  font-weight: 700;
+  color: #ffdf9f;
+  font-size: clamp(12px, 1.2vw, 16px);
 }

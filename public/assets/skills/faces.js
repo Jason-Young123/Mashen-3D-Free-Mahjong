@@ -7,36 +7,22 @@ export const palette = {
   purple: '#a03ee9',
   rainbow: '#d55093',
 };
-// Source rectangles [x, y, width, height] in skill-atlas.png, keyed by card ID.
-// Preserve the original fractional crops. The shared back occupies the bottom right.
-const sources = [
-  [4.8, 4.56, 486.4, 437.76], // 0 顺手牵羊
-  [500.8, 4.56, 486.4, 437.76], // 1 过河拆桥
-  [996.8, 4.56, 486.4, 437.76], // 2 指点迷津
-  [997.45, 450.59, 397.1, 357.39], // 3 给我明牌
-  [9.05, 897.43, 343.9, 351.14], // 4 变废为宝
-  [371.05, 897.43, 343.9, 351.14], // 5 浪里淘沙
-  [1492.8, 4.56, 486.4, 437.76], // 6 容我三思
-  [4.8, 450.56, 486.4, 437.76], // 7 allin！
-  [1493.45, 450.59, 397.1, 357.39], // 8 明察秋毫+
-  [371.05, 1621.43, 343.9, 351.14], // 9 明察秋毫
-  [1095.05, 1621.43, 343.9, 351.14], // 10 夜观天象+
-  [733.05, 1621.43, 343.9, 351.14], // 11 夜观天象
-  [500.8, 450.56, 486.4, 437.76], // 12 运筹帷幄
-  [9.05, 1259.43, 343.9, 351.14], // 13 斗转星移
-  [733.05, 897.43, 343.9, 351.14], // 14 容我三思+
-  [1095.05, 897.43, 343.9, 351.14], // 15 点石成金
-  [371.05, 1259.43, 343.9, 351.14], // 16 知己知彼
-  [733.05, 1259.43, 343.9, 351.14], // 17 知己知彼+
-  [1095.05, 1259.43, 343.9, 351.14], // 18 精挑细选
-  [9.05, 1621.43, 343.9, 351.14], // 19 无中生有
+// Row-major card IDs in the art asset. Independent of inventory sorting.
+// Each tile exactly fills the 480 x 429 illustration area below the title.
+const cells = [
+  0, 1, 2, 3, 13,
+  7, 6, 14, 4, 5,
+  15, 9, 8, 11, 10,
+  16, 17, 18, 19, 12,
 ];
 const covers = new Map(), wilds = new Map();
 let atlas;
 export async function loadFaces() {
   atlas = new Image();
-  atlas.src = '/assets/skills/skill-atlas.png';
+  atlas.src = '/assets/skills/skills-atlas.png';
   await atlas.decode();
+  if (atlas.naturalWidth !== 5 * 480 || atlas.naturalHeight !== 4 * 429)
+    throw new Error('技能牌图集尺寸不匹配');
 }
 function create(w, h) {
   const canvas = document.createElement('canvas');
@@ -102,9 +88,8 @@ function illustration(card) {
   const tone = palette[card.color];
   ctx.fillStyle = tone;
   ctx.fillRect(0, 0, 480, 552);
-  ctx.filter = 'saturate(1.15)';
-  ctx.drawImage(atlas, ...sources[card.id], 0, 119, 480, 433);
-  ctx.filter = 'none';
+  const cell = cells.indexOf(card.id);
+  ctx.drawImage(atlas, (cell % 5) * 480, Math.floor(cell / 5) * 429, 480, 429, 0, 123, 480, 429);
   const header = ctx.createLinearGradient(0, 0, card.color === 'rainbow' ? 480 : 0, 127);
   if (card.color === 'rainbow')
     ['#b02684', '#6f31c9', '#164eb6', '#048787', '#c97721'].forEach((c, i) => header.addColorStop(i / 4, c));

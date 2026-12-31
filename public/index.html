@@ -14,24 +14,72 @@ input{width:100%;padding:13px 16px;border:1px solid #d7ad6250;border-radius:9px;
 button{font:inherit}.enter{width:100%;margin-top:20px;padding:14px;border:1px solid var(--gold);border-radius:9px;background:linear-gradient(180deg,#d7ad6240,#d7ad6215);color:#ffe7b4;letter-spacing:.28em;cursor:pointer}.enter:disabled{opacity:.35;cursor:not-allowed}.tip{font-size:11px;line-height:1.8;color:var(--muted);margin-top:16px}.status{margin-top:16px;font-size:11px;color:var(--muted)}
 @media(max-width:480px){.brand{font-size:36px}.card{padding:22px}.avatar-picker{grid-template-columns:repeat(4,minmax(0,1fr))}.avatar-option{font-size:27px}}
 </style>
+<link rel="stylesheet" href="/rooms.css?v=1">
 </head>
 <body>
-<div class="wrap">
-  <div class="brand">麻神</div>
-  <div class="sub">· 3D FREE MAHJONG · FOUR PLAYERS</div>
+<main class="wrap">
+  <header><div class="brand">麻神</div><div class="sub">MASHEN · 3D FREE MAHJONG</div></header>
   <div class="card">
-    <div class="label">输入昵称</div>
-    <input id="name" maxlength="12" placeholder="你的名字" autocomplete="off">
-    <div class="label" style="margin-top:24px">选择座位</div>
-    <div class="seats" id="seats"></div>
-    <div class="label" style="margin-top:24px">选择头像</div>
-    <div class="avatar-picker" id="avatars"></div>
-    <div class="avatar-tip">已被其他玩家选择的头像会变灰，无法重复选择</div>
-    <button class="enter" id="enter" disabled>进入 3D 牌桌</button>
-    <div class="tip">四个浏览器窗口分别选择东、南、西、北。<br>所有玩家共享同一张牌桌，可以同时操作不同的牌。</div>
-    <div class="status" id="status">正在连接本地牌桌服务器…</div>
+    <section id="home">
+      <div class="choices">
+        <button id="create" class="choice" disabled>
+          <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="9" y="5" width="30" height="38" rx="6"/><path d="M16 24h16m-8-8v16"/></svg>
+          <strong>创建房间</strong><small>设定玩法，邀请好友</small>
+        </button>
+        <button id="join" class="choice" disabled>
+          <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M20 14V9a4 4 0 0 1 4-4h13a4 4 0 0 1 4 4v30a4 4 0 0 1-4 4H24a4 4 0 0 1-4-4v-5M6 24h24m-8-8 8 8-8 8"/></svg>
+          <strong>加入房间</strong><small>输入好友的房间号</small>
+        </button>
+      </div>
+    </section>
+    <form id="setup" hidden>
+      <h2>创建房间</h2>
+      <fieldset><legend>基础模式</legend>
+        <div class="group">
+          <label><input type="radio" name="mode" value="standard" checked><span>国标麻将<small>136 张 · 含字牌</small></span></label>
+          <label><input type="radio" name="mode" value="sichuan"><span>川麻<small>108 张 · 无字牌</small></span></label>
+        </div>
+      </fieldset>
+      <fieldset><legend>房间人数上限</legend>
+        <div class="group">
+          <label><input type="radio" name="capacity" value="2"><span>2 人</span></label>
+          <label><input type="radio" name="capacity" value="3"><span>3 人</span></label>
+          <label><input type="radio" name="capacity" value="4" checked><span>4 人</span></label>
+        </div>
+      </fieldset>
+      <label class="toggle">启用技能牌<input type="checkbox" id="skills" role="switch"></label>
+      <fieldset id="counts" hidden><legend>每家初始技能牌数</legend><div class="group" id="numbers"></div></fieldset>
+      <div class="actions"><button type="button" class="back">返回</button><button class="enter" id="submitCreate">创建房间</button></div>
+    </form>
+    <form id="lookup" hidden>
+      <h2>加入房间</h2>
+      <label for="code" class="label">六位房间号</label>
+      <input id="code" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="off" required>
+      <div class="actions"><button type="button" class="back">返回</button><button class="enter" id="find">查找房间</button></div>
+    </form>
+    <section id="info" hidden>
+      <h2 id="infoHeading">房间信息</h2>
+      <div class="ticket"><strong id="roomNumber"></strong><button type="button" id="copy">复制房间号</button></div>
+      <dl>
+        <div><dt>基础模式</dt><dd id="infoMode"></dd></div>
+        <div><dt>技能牌</dt><dd id="infoSkills"></dd></div>
+        <div><dt>房间人数</dt><dd id="infoCount"></dd></div>
+      </dl>
+      <div class="actions"><button type="button" class="back">返回</button><button class="enter" id="confirmRoom">确认加入</button></div>
+    </section>
+    <form id="profile" hidden>
+      <div id="summary"></div>
+      <label for="name" class="label">输入昵称</label>
+      <input id="name" maxlength="12" placeholder="你的名字" autocomplete="off" required>
+      <div class="label">选择头像</div>
+      <div class="avatar-picker" id="avatars"></div>
+      <div class="label">选择方位</div>
+      <div class="seats" id="seats"></div>
+      <div class="actions"><button class="back" type="button">返回</button><button class="enter" id="enter" disabled>进入 3D 牌桌</button></div>
+    </form>
+    <div id="status" class="status" role="status">正在连接牌桌…</div>
   </div>
-</div>
-<script type="module" src="/src/lobby.js?v=0.0.2"></script>
+</main>
+<script type="module" src="/src/lobby.js?v=6.1.0"></script>
 </body>
 </html>

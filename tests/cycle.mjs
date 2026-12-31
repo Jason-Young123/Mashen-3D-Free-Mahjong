@@ -154,6 +154,6 @@ test('38 faces sort in suit order, retain IDs in selectors, and merge only exact
   assert.deepEqual(faces, all.map(faceId));
   assert.equal(new Set(faces).size, 38);
   assert.deepEqual(mixed, before);
-  assert.equal(gradeNames[cards[8].quality], '稀有');
+  assert.equal(gradeNames[cards[8].quality], '精良');
   assert.equal(gradeNames[cards[17].quality], '史诗');
 });

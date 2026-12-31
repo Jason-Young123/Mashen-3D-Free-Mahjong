@@ -21,6 +21,8 @@ function room(t, testEast = true, shuffle = (a) => a) {
       },
     ]),
   );
+  const messages = [];
+  const moves = [];
   const game = createSkills({
     testEast,
     online: () => members,
@@ -28,7 +30,13 @@ function room(t, testEast = true, shuffle = (a) => a) {
     tile: (k) => ts[k],
     shuffle,
     restore() {},
-    publish() {},
+    publish(seat, msg) {
+      messages[seat] = msg;
+    },
+    move(action) {
+      moves.push(action);
+      return true;
+    },
     updateTiles() {},
     notice() {},
   });
@@ -39,7 +47,7 @@ function room(t, testEast = true, shuffle = (a) => a) {
     for (const s of members) send(s, 'READY');
   };
   start();
-  return { game, send, start, members, ts, ids, tick: (n) => t.mock.timers.tick(n) };
+  return { game, send, start, members, ts, ids, messages, moves, tick: (n) => t.mock.timers.tick(n) };
 }
 test('63 cards, 20 different East cards, even late arrivals never exceed stock', (t) => {
   const { game, send, members } = room(t);
@@ -181,7 +189,7 @@ test('quality belongs to the skill, and never changes deck weight or colour orde
   assert.deepEqual([...new Set(order.map((i) => cards[i].color))], colors);
 });
 
-test('知己知彼+ aligns each player’s risk with the distinct sorted faces and hides the report from others', (t) => {
+test('知己知彼+ combines all opponents’ risk with the distinct sorted faces and hides the report from others', (t) => {
   const { ids, ts, game, send } = room(t);
   // West waits on one single tile. Two copies in East's hand share the same risk.
   Object.assign(ts.a, { type: 'wan', value: 3 });
@@ -191,8 +199,50 @@ test('知己知彼+ aligns each player’s risk with the distinct sorted faces a
   send(0, 'PLAY', { card: 17 });
   const answer = game.snapshot(0).answer;
   assert.deepEqual(answer.faces, [22, 2]);
-  assert.deepEqual(answer.rows[1].risk, [false, true]);
-  assert.equal(answer.rows[2].answer, '/');
+  assert.deepEqual(answer.risk, [false, true]);
+  assert.equal('rows' in answer, false);
   assert.deepEqual(ids[0], ['a', 'b', 'c']);
   assert.equal(game.snapshot(1).answer, undefined);
+});
+
+test('知己知彼+ merges multiple opponents and ignores offline, empty and self-draw-only seats', (t) => {
+  const { game, ids, ts, start, send, members } = room(t);
+  ids[1] = ['d'];
+  ids[3] = ['e'];
+  ts.d.value = 1;
+  ts.e.value = 2;
+  ts.f.value = 3;
+  const probe = () => {
+    send(0, 'PLAY', { card: 17 });
+    return game.snapshot(0).answer.risk;
+  };
+  assert.deepEqual(probe(), [true, true, true]);
+  members.pop();
+  ids[1] = [];
+  start();
+  assert.deepEqual(probe(), [false, false, true]);
+  start();
+  game.state.effect = 9;
+  assert.deepEqual(probe(), [false, false, false]);
+});
+
+test('empty wall discard and immediate reveal send the correct face once, only to the actor', (t) => {
+  const { send, ts, game, messages, moves } = room(t);
+  ts.d.value = 1;
+  send(0, 'PLAY', { card: 1 });
+  send(0, 'CANCEL');
+  assert(messages.every((m) => !m.result && !m.flash));
+  send(0, 'PLAY', { card: 1 });
+  send(0, 'CONFIRM', { target: 1 });
+  assert.deepEqual(moves, [{ seat: 1, kind: 'discard', ids: ['d'] }]);
+  assert.equal(messages[0].result.face, 0);
+  assert(messages.slice(1).every((m) => !m.result && m.flash.target === 1));
+  assert(!game.snapshot(0).result);
+  ts.d.publicFace = true;
+  ts.e.wild = true;
+  send(0, 'PLAY', { card: 2 });
+  send(0, 'CONFIRM', { target: 1 });
+  assert(ts.e.publicFace);
+  assert.equal(messages[0].result.face, 34);
+  assert(messages.slice(1).every((m) => !m.result && m.flash.target === 1));
 });

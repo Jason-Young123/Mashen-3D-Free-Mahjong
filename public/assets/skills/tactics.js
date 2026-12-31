@@ -1,7 +1,6 @@
 import { paintTile, full } from './faces.js';
-import { faceId, riverTile, skillHand } from './catalog.js';
 import { stacks, wallHead, planCycle } from './wall.js';
-import { rules, cards, faceName, suitNames } from './catalog.js';
+import { faceId, riverTile, rules, cards, faceName, suitNames } from './catalog.js';
 
 function el(parent, tag, cls, text) {
   const n = document.createElement(tag);
@@ -73,123 +72,244 @@ export function createTactics({ seat, tiles, project, event, inform, label }) {
     }
   }
   function answer(m) {
+    if (m.card === 17) return riskTags(m);
     report.replaceChildren();
     report.hidden = false;
-    report.classList.toggle('matrix', m.card === 17);
     makeHeader(report, cards[m.card].name, '仅你可见 · 本次查询快照');
-    if (m.card === 17) {
-      const table = el(report, 'table', 'danger');
-      const row = el(table, 'tr', '');
-      el(row, 'th', '', '手牌');
-      el(row, 'th', '', '综合判断');
-      m.faces.forEach((face, i) => {
-        const tr = el(table, 'tr', '');
-        const name = el(tr, 'td', '');
-        tileArt(name, face);
-        el(name, 'span', '', faceName(face));
-        el(tr, 'td', m.risk[i] ? 'dangerYes' : '', m.risk[i] ? '点炮' : '安全');
-      });
-    } else {
-      if (m.index != null) el(report, 'h2', '', m.card === 8 ? faceName(m.index) : suitNames[m.index]);
-      for (const r of m.rows) {
-        const line = el(report, 'div', 'answerRow');
-        el(line, 'span', '', r.seat < 0 ? '牌墙' : label(r.seat));
-        el(line, 'b', /^(有|听|[1-9])/.test(r.answer) ? 'answerYes' : '', r.answer);
-      }
+    if (m.index != null) el(report, 'h2', '', m.card === 8 ? faceName(m.index) : suitNames[m.index]);
+    for (const r of m.rows) {
+      const line = el(report, 'div', 'answerRow');
+      el(line, 'span', '', r.seat < 0 ? '牌墙' : label(r.seat));
+      el(line, 'b', /^(有|听|[1-9])/.test(r.answer) ? 'answerYes' : '', r.answer);
     }
     button(report, '确认完成', () => event('SKILL_CLOSE'), 'primarySkill');
   }
 
+  const dock = el(document.body, 'section', 'skillDock');
+  dock.hidden = true;
+  let selected = new Set(),
+    livePick = null;
+  const risks = el(document.body, 'div', 'riskTags');
+  function toolbar(k, hint) {
+    dock.replaceChildren();
+    dock.hidden = false;
+    dock.dataset.color = cards[k].color;
+    const summary = el(dock, 'div', 'skillSummary');
+    el(summary, 'b', '', cards[k].name);
+    return el(summary, 'span', 'moveStatus', hint);
+  }
+  function riskTags(m) {
+    toolbar(17, '仅你可见 · 牌上方为点炮判断');
+    button(dock, '确认完成', () => event('SKILL_CLOSE'), 'primarySkill');
+    const danger = new Map(m.faces.map((v, i) => [v, m.risk[i]]));
+    for (const t of tiles().values()) {
+      if (!t.standing || t.handSeat !== seat) continue;
+      const bad = danger.get(faceId(t));
+      const tag = el(risks, 'span', bad ? 'unsafe' : 'safe', bad ? '点炮' : '安全');
+      tag.dataset.tile = t.id;
+    }
+  }
+  function positionRisks() {
+    const labels = [...risks.children]
+      .map((tag) => ({ tag, r: project.tile(tag.dataset.tile) }))
+      .filter((o) => o.r);
+    const centres = labels.map(({ r }) => r.x + r.w / 2).sort((a, b) => a - b);
+    let gap = 64;
+    for (let i = 1; i < centres.length; i++) gap = Math.min(gap, centres[i] - centres[i - 1]);
+    for (const { tag, r } of labels) {
+      tag.style.left = Math.round(r.x + r.w / 2) + 'px';
+      tag.style.top = Math.round(r.y - 5) + 'px';
+      tag.style.fontSize = Math.max(10, Math.min(16, Math.floor((gap - 8) / 2))) + 'px';
+      tag.classList.toggle('vertical', gap < 28);
+    }
+  }
+  function chooseOpponent() {
+    const { card: k, target } = active;
+    prepare('opponentPick');
+    makeHeader(
+      panelNode,
+      cards[k].name + ' · ' + label(target),
+      '点选透明牌可指定该牌。点选暗牌时，仅从暗牌中随机抽取。',
+    );
+    const row = el(panelNode, 'div', 'opponentTiles');
+    const along = (t) => [-t.position.z, t.position.x, t.position.z, -t.position.x][target];
+    const held = [...tiles().values()]
+      .filter((t) => t.handSeat === target && t.standing)
+      .sort((a, b) => along(a) - along(b));
+    let chosen = null;
+    const entries = held.map(({ id }, i) => {
+      const b = button(row, '', () => {
+        chosen = id;
+        refresh();
+      });
+      b.dataset.tile = id;
+      return { id, b, i };
+    });
+    const status = el(panelNode, 'div', 'targetStatus');
+    const foot = el(panelNode, 'div', 'moveFoot');
+    button(foot, '取消', () => event('SKILL_CANCEL'));
+    const ok = button(
+      foot,
+      k ? '确认弃置' : '确认抽取',
+      () => {
+        const entry = entries.find((x) => x.id === chosen);
+        if (entry) event('SKILL_CONFIRM', { tileId: chosen, visible: entry.mode !== 'dark' });
+      },
+      'primarySkill',
+    );
+    function refresh() {
+      let expired = false;
+      for (const e of entries) {
+        const t = tiles().get(e.id);
+        const mode = t?.publicFace ? 'permanent' : t?.crystal && !t.concealed ? 'temporary' : 'dark';
+        const b = e.b;
+        if (mode !== e.mode) {
+          if (chosen === e.id && e.mode === 'temporary' && mode === 'dark') {
+            chosen = null;
+            expired = true;
+          }
+          e.mode = mode;
+          b.dataset.mode = mode;
+          b.replaceChildren();
+          if (mode === 'dark') el(b, 'i', 'tileReverse');
+          else tileArt(b, faceId(t));
+          const state = { permanent: '永久', temporary: '暂时', dark: '暗置' }[mode];
+          el(b, 'small', '', state);
+          b.setAttribute(
+            'aria-label',
+            '第' + (e.i + 1) + '张 ' + state + (mode === 'dark' ? '' : faceName(faceId(t))),
+          );
+        }
+        b.setAttribute('aria-pressed', String(chosen === e.id));
+      }
+      ok.disabled = !chosen;
+      const t = tiles().get(chosen);
+      status.textContent = expired
+        ? '所选牌已恢复暗置，请重新点选'
+        : !t
+          ? '请选择一张对手手牌'
+          : t.crystal && !t.concealed
+            ? '指定 ' + faceName(faceId(t))
+            : '将在 ' + entries.filter((e) => e.mode === 'dark').length + ' 张暗牌中随机抽取';
+    }
+    livePick = refresh;
+    refresh();
+  }
+
+  const prompts = el(document.body, 'div', 'swapPrompts');
+  const bubbles = new Map();
+  let swapLimit = 2,
+    swapCount = 0;
+  function syncExchange(next, reset) {
+    const a = next.active;
+    if (reset || a?.phase !== 'swap' || a.id !== active?.id) {
+      bubbles.clear();
+      prompts.replaceChildren();
+    }
+    if (a?.phase !== 'swap') return;
+    swapLimit = Math.min(2, [...tiles().values()].filter((t) => t.standing && t.handSeat === seat).length);
+    swapCount = next.submitted.length;
+    for (const s of a.litSeats) {
+      if (!bubbles.has(s)) {
+        const bubble = el(prompts, 'div', 'swapBubble');
+        bubble.dataset.seat = s;
+        if (s === seat) bubble.setAttribute('role', 'status');
+        bubbles.set(s, bubble);
+      }
+      const node = bubbles.get(s);
+      const done = next.submitted.includes(s);
+      const joined = a.targets.includes(s);
+      node.classList.toggle('mine', s === seat && joined);
+      node.classList.toggle('done', done);
+      node.classList.toggle('exempt', !joined);
+      const message = !joined
+        ? next.allin[s]
+          ? 'allin · 免换'
+          : '本次不参与'
+        : done
+          ? s === seat
+            ? '已确认，等待其他玩家'
+            : '已确认'
+          : s === seat
+            ? '请点选自己的 ' + (swapLimit === 1 ? '1' : '1～2') + ' 张手牌进行交换'
+            : '正在选牌';
+      if (node.textContent !== message) node.textContent = message;
+    }
+  }
+  function positionPrompts() {
+    if (!bubbles.size) return;
+    const [cx, cy] = project.center();
+    for (const [s, bubble] of bubbles) {
+      const point = project.hand(s);
+      bubble.hidden = !point;
+      if (!point) continue;
+      const [x, y] = point;
+      const u = x + (cx - x) * 0.27;
+      const v = y + (cy - y) * 0.27;
+      bubble.style.left = Math.round(u) + 'px';
+      bubble.style.top = Math.round(v) + 'px';
+    }
+  }
+  function swapStatus(locked) {
+    return (
+      (locked ? '等待其他玩家' : '已选 ' + selected.size + ' / ' + swapLimit) +
+      ' · ' +
+      swapCount +
+      ' / ' +
+      active.targets.length +
+      ' 人已确认'
+    );
+  }
   function chooseTiles(next) {
     const a = active,
       k = a.card,
       swap = k === 13,
-      river = k === 5,
       give = k === 0,
-      draw = k === 1;
-    const locked = next.submitted?.includes(seat);
-    const all = [...tiles().values()],
-      groups = stacks(all);
-    const needsWall = [1, 4, 6, 14].includes(k);
-    const limit = swap ? 2 : k === 4 ? Math.min(3, groups.flat().length) : 1;
-    let held = all.filter((t) => t.handSeat === seat && t.standing);
-    const along = (t) => [-t.position.z, t.position.x, t.position.z, -t.position.x][seat];
-    if ([5, 6, 14, 15].includes(k)) held = skillHand(k, held);
-    else held.sort((a, b) => along(a) - along(b));
-    const selected = new Set(next.locked || []);
+      draw = a.phase === 'draw',
+      river = draw && k === 5;
+    const locked = !!next.submitted?.includes(seat);
+    const groups = stacks(tiles().values());
+    const needsWall = (draw && !river) || k === 6 || k === 14;
+    const limit = swap ? swapLimit : k === 4 ? Math.min(3, groups.flat().length) : 1;
+    selected = new Set(next.locked || []);
     let head,
       source,
       slot,
-      dir = 1;
-    prepare('movePanel');
-    panelNode.dataset.color = cards[k].color;
-    const hint = draw
-      ? '点击牌墙顶面指定补摸牌'
-      : give
-        ? '选择交给对方的手牌'
-        : swap
-          ? '选择 1～2 张，所有人确认后随机互换'
-          : river
-            ? '选择 1 张手牌和 1 张己方或友方河牌'
-            : k === 15
-              ? '选择 1 张普通手牌点化'
-              : k === 14
-                ? '选手牌，再点牌墙指定一墩和层位'
-                : k === 6
-                  ? '选手牌和牌头，末尾一张为牌底'
-                  : '选择 1～' + limit + ' 张手牌，再点牌墙指定牌头';
-    makeHeader(panelNode, cards[k].name, hint);
+      dir = 1,
+      lastFocus = '';
+    const status = toolbar(k, '');
     if (give) {
-      const r = el(panelNode, 'div', 'blindDraw', '随机抽中　');
+      const r = el(dock, 'div', 'blindDraw', '抽中');
       tileArt(r, next.drawn);
       el(r, 'b', '', faceName(next.drawn));
     }
-    const row = el(panelNode, 'div', 'pickRow');
-    const controls = new Map();
-    function pickHand(id) {
-      if (locked) return;
-      if (selected.has(id)) selected.delete(id);
-      else {
-        if (limit === 1) selected.clear();
-        if (selected.size >= limit) return inform('最多选择 ' + limit + ' 张');
-        selected.add(id);
-      }
-      refresh();
-    }
-    if (!draw)
-      for (const t of held) {
-        const b = button(row, '', () => pickHand(t.id));
-        b.dataset.tile = t.id;
-        b.setAttribute('aria-label', faceName(faceId(t)));
-        b.disabled = locked || (k === 15 && t.wild);
-        tileArt(b, faceId(t));
-        controls.set(t.id, b);
-      }
-    const tools = el(panelNode, 'div', 'moveTools');
-    const status = el(panelNode, 'span', 'moveStatus');
-    const footer = el(panelNode, 'div', 'moveFoot');
-    if (a.phase === 'select') button(footer, '取消', () => event('SKILL_CANCEL'));
+    const tools = el(dock, 'div', 'dockTools');
+    if (a.phase === 'select') button(dock, '取消', () => event('SKILL_CANCEL'));
+    const pay = !draw && (k === 4 || k === 5);
     const ok = button(
-      footer,
-      draw ? '确认补摸' : give ? '确认交换' : swap ? '确认换牌' : '确认发动',
+      dock,
+      draw
+        ? river
+          ? '确认取回'
+          : '确认补摸'
+        : pay
+          ? '确认弃置'
+          : give
+            ? '确认交换'
+            : swap
+              ? '确认换牌'
+              : '确认发动',
       () => event('SKILL_CONFIRM', { ids: [...selected], head, direction: dir, slot, river: source }),
       'primarySkill',
     );
-    if (needsWall || river) button(footer, '移开面板', () => panelNode.classList.toggle('raised'));
     function refresh() {
-      for (const [id, b] of controls) b.classList.toggle('chosen', selected.has(id));
       const group = groups.find((g) => g[0].id === head);
-      tools.replaceChildren();
       const cycle = k === 6 && group ? planCycle(tiles(), head, dir) : null;
-      let pins = [];
+      const quantity = a.discarded?.length || 1;
+      tools.replaceChildren();
+      let focus = [];
       if (needsWall) {
-        if (draw)
-          button(tools, '下一墩', () => {
-            const n = (groups.indexOf(group) + 1) % groups.length;
-            head = groups[n][0].id;
-            refresh();
-          });
-        if (k === 4 || k === 6)
+        if (k === 6 || (draw && quantity > 1))
           button(tools, dir === 1 ? '逆时针 ↺' : '顺时针 ↻', () => {
             dir *= -1;
             refresh();
@@ -206,61 +326,87 @@ export function createTactics({ seat, tiles, project, event, inform, label }) {
               slot === t.id ? 'chosen' : '',
             );
         if (group) {
-          if (k === 14) pins = [tiles().get(slot)];
+          if (k === 14) focus = [tiles().get(slot)];
           else if (k === 6) {
-            pins = [group[0]];
-            if (cycle.tail && cycle.tail !== group[0]) pins.push(cycle.tail);
-          } else pins = wallHead(groups, head, dir).slice(0, Math.max(1, selected.size));
+            const tail = cycle.tail;
+            focus = !tail || tail.id === head ? [group[0]] : [group[0], tail];
+          } else focus = wallHead(groups, head, dir).slice(0, quantity);
         }
       }
-      if (river && source) pins = [tiles().get(source)];
-      displayPins(pins);
+      if (river && source) focus = [tiles().get(source)];
+      displayPins(focus);
+      const fingerprint = focus.map((t) => t.id).join();
+      if (fingerprint && fingerprint !== lastFocus) {
+        lastFocus = fingerprint;
+        event('SKILL_FOCUS', { head, direction: dir, slot, river: source });
+      }
       ok.disabled =
         !!cycle?.error || locked || (!draw && !selected.size) || (needsWall && !group) || (river && !source);
       if (swap) {
         ok.textContent = locked ? '已确认' : '确认换牌';
-        status.textContent =
-          (locked ? '等待其他玩家 · ' : '') + next.submitted.length + ' / ' + a.targets.length + ' 已确认';
+        status.textContent = swapStatus(locked);
       } else if (river)
-        status.textContent = source ? '取回 ' + faceName(faceId(tiles().get(source))) : '请点击桌面上的河牌';
-      else if (needsWall)
+        status.textContent = source ? '取回 ' + faceName(faceId(tiles().get(source))) : '点选一张河牌取回';
+      else if (draw)
         status.textContent = group
-          ? k === 6
-            ? cycle.error ||
-              (cycle.tail === group[0]
-                ? '仅剩 1 张 · 原位替换'
-                : '① 牌头 · ② 牌底 · ' + (cycle.extend ? '向前延伸一墩' : '叠放至牌头'))
-            : k === 14
-              ? '已指定交换位置'
-              : '已指定 ' + pins.length + ' 张'
-          : '等待点选牌墙';
+          ? '已选 ' + quantity + ' 张 · 可重新点选'
+          : '点选牌墙，补摸 ' + quantity + ' 张';
+      else if (pay) status.textContent = '点选手牌弃置 ' + selected.size + ' / ' + limit + ' 张';
+      else if (needsWall)
+        status.textContent =
+          cycle?.error ||
+          (!selected.size
+            ? '点选一张手牌'
+            : !group
+              ? k === 14
+                ? '点选牌墙上的交换位置'
+                : '点选牌头与方向'
+              : k === 14
+                ? '已指定交换位置'
+                : cycle.tail.id === head
+                  ? '牌头与牌尾重合'
+                  : '① 牌头　② 牌尾');
       else
         status.textContent = selected.size
           ? '已选 ' + faceName(faceId(tiles().get([...selected][0])))
-          : '请选择手牌';
+          : give
+            ? '点选要交回的手牌'
+            : '点选一张普通手牌';
     }
     selectHead = (id) => {
       if (locked) return;
-      if (controls.has(id)) {
-        if (!controls.get(id).disabled) pickHand(id);
-        return;
-      }
       const t = tiles().get(id);
+      if (!draw && t?.handSeat === seat && t.standing) {
+        if (k === 15 && t.wild) return inform('请选择非百搭手牌');
+        if (selected.has(id)) selected.delete(id);
+        else {
+          if (limit === 1) selected.clear();
+          if (selected.size >= limit) return inform('最多选择 ' + limit + ' 张');
+          selected.add(id);
+        }
+        return refresh();
+      }
       if (river && riverTile(t)) {
         source = id;
-        refresh();
-        return;
+        return refresh();
       }
       if (needsWall) {
-        const g = groups.find((g) => g.some((t) => t.id === id));
-        if (g) {
-          head = g[0].id;
+        const group = groups.find((g) => g.some((t) => t.id === id));
+        if (group) {
+          head = group[0].id;
           slot = id;
-          refresh();
-          return;
+          return refresh();
         }
       }
-      inform(hint);
+      inform(
+        river
+          ? '请点选河牌'
+          : draw
+            ? '请点选牌墙'
+            : needsWall
+              ? '请点选自己的立起手牌和牌墙'
+              : '请点选自己的立起手牌',
+      );
     };
     refresh();
   }
@@ -278,12 +424,7 @@ export function createTactics({ seat, tiles, project, event, inform, label }) {
       });
       full(cards[id], b);
     });
-    const go = button(
-      panelNode,
-      '确定加入',
-      () => event('SKILL_CONFIRM', { index: picked }),
-      'primarySkill',
-    );
+    const go = button(panelNode, '确定加入', () => event('SKILL_CONFIRM', { index: picked }), 'primarySkill');
     go.disabled = true;
   }
   function gain(next) {
@@ -351,6 +492,7 @@ export function createTactics({ seat, tiles, project, event, inform, label }) {
       dir.textContent = direction === 1 ? '逆时针 ↺' : '顺时针 ↻';
       const list = wallHead(groups, head, direction);
       displayPins(list);
+      if (list.length) event('SKILL_FOCUS', { head, direction });
       confirm.disabled = !list.length;
     }
     selectHead = (id) => {
@@ -499,25 +641,31 @@ export function createTactics({ seat, tiles, project, event, inform, label }) {
     }
   }
   function update(next, reset) {
+    syncExchange(next, reset);
     if (ruleId !== next.effect || reset) {
       ruleId = next.effect;
       banner.hidden = ruleId == null;
       if (!banner.hidden) banner.textContent = rules[ruleId];
     }
     if (!reset && epoch === next.epoch && active?.phase === next.active?.phase) {
+      active = next.active;
       if (active?.phase === 'swap' && active.targets.includes(seat)) {
         if (next.submitted.includes(seat) && !panelNode.dataset.locked) {
           panelNode.replaceChildren();
           chooseTiles(next);
           panelNode.dataset.locked = '1';
         }
-        const status = panelNode.querySelector('.moveStatus');
-        if (status)
-          status.textContent = next.submitted.length + ' / ' + next.active.targets.length + ' 已确认';
+        const status = dock.querySelector('.moveStatus');
+        if (status) status.textContent = swapStatus(next.submitted.includes(seat));
       }
       return;
     }
     delete panelNode.dataset.locked;
+    dock.hidden = true;
+    dock.replaceChildren();
+    risks.replaceChildren();
+    selected = new Set();
+    livePick = null;
     const prior = active;
     selectHead = null;
     displayPins([]);
@@ -547,10 +695,11 @@ export function createTactics({ seat, tiles, project, event, inform, label }) {
     }
     if (active.phase === 'gain') return gain(next);
     if (active.phase === 'draw') {
-      if (active.target === seat) chooseTiles(next);
+      if (active.drawer === seat) chooseTiles(next);
       return;
     }
     if (active.actor !== seat) return;
+    if (active.phase === 'pick') chooseOpponent();
     if (active.phase === 'draft') draft(next);
     if (active.phase === 'select' || active.phase === 'give') chooseTiles(next);
     if (active.phase === 'query') launchQuery(next.wild, next.honors);
@@ -562,6 +711,8 @@ export function createTactics({ seat, tiles, project, event, inform, label }) {
       button(panelNode, '取消', () => event('SKILL_CANCEL'), 'cancelTactic');
   }
   function frame() {
+    positionPrompts();
+    if (risks.childElementCount) positionRisks();
     if (!banner.hidden) {
       const [x, y] = project.center();
       banner.style.left = x + 'px';
@@ -578,5 +729,5 @@ export function createTactics({ seat, tiles, project, event, inform, label }) {
       pin.el.style.transform = 'translate(' + Math.round(x - 10) + 'px,' + Math.round(y - 10) + 'px)';
     }
   }
-  return { update, frame, pick };
+  return { update, frame, pick, selected: () => selected, refreshTiles: () => livePick?.() };
 }

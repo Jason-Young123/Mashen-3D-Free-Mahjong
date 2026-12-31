@@ -47,40 +47,47 @@ export function reorderWall(list, order) {
   return true;
 }
 
-// Compute the physical change before touching the board. Both preview and
-// commit start with the original tail, including when both ends share a stack.
+// Walk the original ring against the draw direction. Only an exposed
+// top can be the tail. Returning to the head is legal for a lone stack.
+export function cycleTail(groups, head, direction, covers = []) {
+  const start = groups.findIndex((group) => group[0].id === head);
+  if (start < 0 || ![1, -1].includes(direction)) return null;
+  const n = groups.length;
+  for (let step = 1; step <= n; step++) {
+    const top = groups[(start - direction * step + n) % n][0];
+    if (!covers.some((other) => coversTile(other, top))) return top;
+  }
+  return null;
+}
+
 export function planCycle(tiles, head, direction) {
   const all = [...tiles.values()];
   const groups = stacks(all);
-  const i = groups.findIndex((g) => g[0].id === head);
-  if (i < 0 || ![1, -1].includes(direction)) return { error: '请重新选择牌头' };
-  const first = groups[i],
-    last = groups[(i - direction + groups.length) % groups.length];
-  const tail = last.at(-1);
+  const first = groups.find((group) => group[0].id === head);
+  if (!first || ![1, -1].includes(direction)) return { error: '请重新选择牌头' };
   const loose = all.filter((t) => t.area === 'table');
-  if (loose.some((t) => coversTile(t, last[0]))) return { error: '牌尾被散牌覆盖，请重选牌头或方向' };
+  const tail = cycleTail(groups, head, direction, loose);
+  if (!tail) return { error: '没有可摸取的未覆盖牌' };
   const here = wallPosition(first[0].wallSlot);
   const drops = [];
-  // Removing the last (bottom) tile leaves the upper tile unsupported.
-  function settle(t) {
-    if (t.layer === 1)
-      drops.push({ tile: t, pose: { ...wallSlotAt(wallPosition(t.wallSlot), 0), yaw: t.yaw } });
-  }
-  if (last.length === 2) settle(last[0]);
   let insert;
-  if (first === last && first.length === 1) {
-    insert = wallSlotAt(here, 0);
-  } else if (first.length === 1) {
-    settle(first[0]);
-    insert = wallSlotAt(here, 1);
+  if (first.length === 1) {
+    const replace = tail === first[0];
+    if (!replace && first[0].layer === 1) {
+      drops.push({ tile: first[0], pose: { ...wallSlotAt(here, 0), yaw: first[0].yaw } });
+    }
+    insert = wallSlotAt(here, replace ? 0 : 1);
   } else {
-    // Extend opposite the drawing direction. A singleton tail may vacate
-    // exactly this base. A surviving tile there cannot be skipped or moved.
     insert = wallSlotAt(here - direction, 0);
-    if (wallPosition(tail.wallSlot) === wallPosition(insert.wallSlot) && last.length === 2)
-      return { error: '牌头前一墩仍有牌，请切换方向或重选牌头' };
+    // A skipped, covered stack still occupies its slot. Never overwrite it.
+    if (
+      groups.some((group) =>
+        group.some((t) => t !== tail && wallPosition(t.wallSlot) === wallPosition(insert.wallSlot)),
+      )
+    )
+      return { tail, error: '牌头前一墩仍有牌，请切换方向或重选牌头' };
   }
   if ([insert, ...drops.map((d) => d.pose)].some((pos) => loose.some((t) => blocksSlot(t, pos))))
-    return { error: '落位被散牌占用，请切换方向或重选牌头' };
+    return { tail, error: '落位被散牌占用，请切换方向或重选牌头' };
   return { tail, insert, drops, extend: first.length === 2 };
 }

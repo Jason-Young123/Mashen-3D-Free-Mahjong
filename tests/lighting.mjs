@@ -53,3 +53,57 @@ test('seat-relative beams, target, central river and query report', () => {
   }
   assert.equal(scene.children.length, 2);
 });
+
+test('night lights follow occupied spans, skip empty gaps and hide on the next skill', () => {
+  const scene = new THREE.Scene();
+  const wall = [0, 1, 17, 4, 34, 35].map((wallSlot) => ({
+    wallSlot,
+    area: 'wall',
+    position: {
+      x: wallSlot < 34 ? wallSlot % 17 : -7.6,
+      z: wallSlot < 34 ? 7.6 : wallSlot % 17,
+    },
+  }));
+  const beam = createBeam({ scene: () => scene, wall: () => wall });
+  beam({ actor: 1, id: 1, card: 11 }, 'orange');
+  const lit = () => scene.children.filter((g) => g.visible && g.name.startsWith('skill-wall'));
+  assert.equal(lit().length, 3);
+  assert.deepEqual(
+    lit().map((g) => [g.position.x, g.position.z]),
+    [
+      [0.5, 7.6],
+      [4, 7.6],
+      [-7.6, 0.5],
+    ],
+  );
+  beam({ actor: 0, id: 2, card: 4 }, 'green');
+  assert.equal(lit().length, 0);
+  assert(!scene.getObjectByName('skill-extra').visible);
+  beam({ actor: 0, id: 3, card: 5 }, 'green');
+  assert(scene.getObjectByName('skill-extra').visible);
+});
+
+test('swap spotlights cover exactly the standing hands and expire on resolution', () => {
+  const scene = new THREE.Scene();
+  const beam = createBeam({ scene: () => scene });
+  for (const seats of [
+    [0, 1, 2, 3],
+    [1, 3],
+  ]) {
+    const cast = { actor: 0, id: seats.length, card: 13, litSeats: seats };
+    for (const phase of ['swap', 'shuffle']) {
+      beam({ ...cast, phase }, 'blue');
+      const lit = scene.children.filter((g) => g.visible);
+      assert.equal(lit.length, seats.length);
+      for (const s of seats) {
+        const group = scene.getObjectByName('skill-swap-' + s);
+        assert(group.visible);
+        const p = group.children[0].getWorldPosition(new THREE.Vector3()),
+          h = handPosition(s, 0, 1);
+        assert(Math.hypot(p.x - h.x, p.z - h.z) < 0.4);
+      }
+    }
+  }
+  beam(null);
+  assert(!scene.children.some((g) => g.visible));
+});

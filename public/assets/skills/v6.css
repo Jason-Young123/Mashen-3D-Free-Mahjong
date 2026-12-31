@@ -230,8 +230,7 @@ body:has(.tactic:not([hidden])) .globalRule {
   justify-content: flex-start;
 }
 .skillBook nav button.chosen,
-.tactic button.chosen,
-.moveTools button.chosen {
+.tactic button.chosen {
   background: #ffd691;
   color: #382415;
   box-shadow: 0 0 0 2px #eeb766;
@@ -365,8 +364,6 @@ body:has(.tactic:not([hidden])) .globalRule {
   }
 }
 .sampleWild,
-.pickRow,
-.moveTools,
 .moveFoot,
 .blindDraw,
 .draftList {
@@ -382,57 +379,6 @@ body:has(.tactic:not([hidden])) .globalRule {
 .sampleWild i {
   width: 54px;
 }
-.movePanel {
-  width: fit-content;
-  min-width: min(310px, 90vw);
-  max-width: min(72vw, 675px);
-  padding: 14px 19px;
-  background: radial-gradient(ellipse at top, #253d30, #102519 70%);
-  border-color: #76d899;
-}
-.movePanel[data-color='blue'] {
-  background: radial-gradient(ellipse at top, #1b3c59, #0a1c36);
-  border-color: #579fea;
-}
-.movePanel.raised {
-  top: 6px;
-  transform: translateX(-50%);
-  max-height: 75dvh;
-}
-.movePanel .tacticHint {
-  margin: 3px 0 13px;
-}
-.pickRow {
-  gap: 5px;
-}
-.pickRow button {
-  position: relative;
-  padding: 2px;
-  border: 1px solid transparent;
-  border-radius: 5px;
-  transition: transform 0.13s;
-}
-.pickRow .mahjongGlyph,
-.blindDraw .mahjongGlyph {
-  width: clamp(22px, 2.7vw, 38px);
-}
-.pickRow button.chosen {
-  transform: translateY(-5px);
-}
-.pickRow button.chosen:after {
-  content: '✓';
-  position: absolute;
-  right: -4px;
-  top: -6px;
-  background: #ce8722;
-  color: #fff;
-  border-radius: 12px;
-  width: 17px;
-}
-.movePanel .primarySkill {
-  margin: 0;
-}
-.moveTools:not(:empty),
 .moveFoot {
   margin-top: 10px;
 }
@@ -449,47 +395,6 @@ body:has(.tactic:not([hidden])) .globalRule {
 .tactic .cancelTactic {
   margin-left: 7px;
   margin-top: 8px;
-}
-.danger {
-  border-collapse: collapse;
-  width: 100%;
-  font-size: 14px;
-}
-.danger tr + tr {
-  border-top: 1px solid #ecd9b522;
-}
-.danger td {
-  padding: 5px 1px;
-  color: #7ae4b5;
-}
-.danger td:first-child {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  color: #fff1cf;
-}
-.danger .dangerYes {
-  background: #b041353d;
-  color: #ff9277;
-  font-weight: bold;
-}
-.danger i {
-  width: 22px;
-}
-.danger th { width: 50%; }
-.tactic.matrix {
-  width: min(94vw, 410px);
-}
-.matrix th,
-.matrix .primarySkill {
-  position: sticky;
-  background: #2f2119;
-  top: -20px;
-  z-index: 1;
-}
-.matrix .primarySkill {
-  bottom: -12px;
 }
 .skillHud[data-color='purple'] {
   --signal: #c69bff;
@@ -619,9 +524,6 @@ body.casting .gift {
   .castSide {
     width: 91px;
   }
-  .movePanel {
-    max-width: 94vw;
-  }
   .skillBook nav {
     gap: 5px;
     padding-inline: 9px;
@@ -637,9 +539,6 @@ body.casting .gift {
 @media (max-height: 590px) and (orientation: landscape) {
   .skillRack {
     --cw: clamp(24px, 4vw, 39px);
-  }
-  .movePanel {
-    max-width: 70vw;
   }
   .castSide {
     width: 91px;
@@ -691,8 +590,12 @@ body.casting .gift {
 }
 
 /* Private selection receipts reuse the announcement slot, never covering a second panel. */
-.skillHud .resultIcon[hidden] { display: none; }
-.skillHud.withResult { pointer-events: none; }
+.skillHud .resultIcon[hidden] {
+  display: none;
+}
+.skillHud.withResult {
+  pointer-events: none;
+}
 .skillHud.withResult .resultIcon {
   flex: none;
   width: clamp(25px, 3.3vw, 34px);
@@ -702,4 +605,279 @@ body.casting .gift {
   font-weight: 700;
   color: #ffdf9f;
   font-size: clamp(12px, 1.2vw, 16px);
+}
+
+/* Lightweight table controls keep the entire standing hand available to raycasting. */
+.skillDock {
+  --edge: #6ee4b2;
+  position: fixed;
+  z-index: 29;
+  top: clamp(92px, 13vh, 148px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  width: max-content;
+  max-width: 94vw;
+  padding: 9px 14px;
+  border: 1px solid var(--edge);
+  border-radius: 13px;
+  background: linear-gradient(110deg, #17352cf7, #101b1bfa);
+  color: #fff3db;
+  box-shadow: 0 7px 18px #0006;
+  font:
+    600 14px/1.45 'Microsoft YaHei',
+    sans-serif;
+}
+.skillDock[data-color='blue'] {
+  --edge: #73caff;
+  background: linear-gradient(110deg, #102d4bf7, #101b2efa);
+}
+.skillDock[data-color='orange'] {
+  --edge: #f8b968;
+  background: linear-gradient(110deg, #422515f7, #241913fa);
+}
+.skillDock[hidden],
+body.casting :is(.skillDock, .riskTags),
+.dockTools:empty {
+  display: none;
+}
+.skillDock b {
+  color: var(--edge);
+  font-size: 16px;
+}
+.skillDock .moveStatus {
+  margin: 0;
+  color: #f6dfbd;
+}
+.skillDock button {
+  white-space: nowrap;
+  border: 1px solid #ebd5a750;
+  color: #fff3db;
+  font: inherit;
+  background: #ffffff0d;
+  padding: 7px 12px;
+  cursor: pointer;
+  border-radius: 7px;
+}
+.skillDock button:hover:enabled,
+.dockTools .chosen {
+  border-color: #ffe3a7;
+  background: #ffdf9952;
+}
+.skillDock .primarySkill {
+  color: #31200b;
+  background: linear-gradient(#fff0be, #eaba67);
+  font-weight: 800;
+}
+.skillDock .primarySkill:hover:enabled {
+  background: #ffedbd;
+}
+.skillDock button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+.dockTools {
+  display: flex;
+  gap: 4px;
+}
+.skillDock .blindDraw {
+  margin: 0;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+.skillDock .blindDraw i {
+  width: 24px;
+}
+.riskTags span,
+.skillOutcome {
+  pointer-events: none;
+  position: fixed;
+  white-space: nowrap;
+  z-index: 20;
+  font:
+    bold 14px/1.28 'Microsoft YaHei',
+    sans-serif;
+  border: 1px solid currentColor;
+  border-radius: 5px;
+  box-shadow: 0 2px 6px #0008;
+  padding: 2px;
+  color: #a7ffdc;
+  background: #0d392f;
+}
+.riskTags span {
+  transform: translate(-50%, -100%);
+}
+.riskTags span.vertical {
+  writing-mode: vertical-rl;
+}
+.riskTags .unsafe {
+  background: #952b1e;
+  color: #fff0cf;
+  border-color: #ff917e;
+}
+.skillOutcome {
+  padding: 7px 12px;
+  z-index: 36;
+  font-size: clamp(13px, 1.35vw, 19px);
+  border-radius: 9px;
+}
+.skillOutcome.cancelled {
+  color: #ffdcb1;
+  background: #48251c;
+}
+.tactic.opponentPick {
+  width: fit-content;
+  max-width: 94vw;
+  min-width: min(92vw, 375px);
+  background: radial-gradient(ellipse at top, #203f60, #0c1b2f 80%);
+  border-color: #74c7fe;
+  box-shadow:
+    0 12px 32px #0008,
+    inset 0 0 0 4px #050e1b60;
+}
+.opponentPick strong {
+  color: #bfeaff;
+}
+.opponentTiles {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  margin: 21px auto 10px;
+}
+.opponentTiles button {
+  background: none;
+  border: 1px solid transparent;
+  position: relative;
+  padding: 5px 4px;
+  transition: transform 0.15s;
+}
+.opponentTiles button[aria-pressed='true'] {
+  transform: translateY(-7px);
+  border-color: #ffde8b;
+  background: #ffd98921;
+  box-shadow: 0 0 9px #ffdb7280;
+}
+.opponentTiles i {
+  display: block;
+  width: clamp(28px, 3.35vw, 47px);
+  aspect-ratio: 2/3;
+  border-radius: 5px;
+}
+.opponentTiles .tileReverse {
+  border: 2px solid #f9f0d6;
+  box-shadow:
+    inset 0 0 0 2px #112e25,
+    0 3px 0 #bcad87;
+  background:
+    radial-gradient(circle, #d0f3d591 3%, transparent 5%), linear-gradient(145deg, #40866c, #143d30 68%);
+}
+.opponentTiles .mahjongGlyph {
+  background-color: #d7f2f8;
+  box-shadow:
+    0 3px 0 #709aaf,
+    inset 0 0 0 2px #cae6ef;
+  opacity: 0.83;
+}
+.opponentTiles [data-mode='permanent'] i {
+  opacity: 1;
+  box-shadow:
+    0 0 14px #fff,
+    0 0 5px 2px #fff;
+}
+.opponentTiles small {
+  display: block;
+  margin-top: 9px;
+  color: #bce6ff;
+  font-weight: bold;
+  font-size: 12px;
+}
+.opponentTiles [data-mode='dark'] small {
+  color: #a0b6c9;
+}
+.opponentTiles [data-mode='permanent'] small {
+  color: white;
+  text-shadow: 0 0 6px #fff8;
+}
+.targetStatus {
+  color: #f8d893;
+  font-size: 14px;
+}
+@media (max-height: 680px), (max-width: 800px) {
+  .skillDock {
+    font-size: 12px;
+    padding: 5px 9px;
+    gap: 6px;
+    top: clamp(58px, 14vh, 93px);
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .skillDock button {
+    padding: 5px 7px;
+  }
+  .skillDock b {
+    font-size: 13px;
+  }
+  .skillDock .moveStatus {
+    font-size: 11px;
+  }
+}
+
+/* Each viewer gets a prompt anchored to their own standing tiles. */
+.swapPrompts {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 18;
+  overflow: hidden;
+}
+body.casting .swapPrompts {
+  display: none;
+}
+.swapBubble {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  padding: 6px 12px;
+  border-radius: 10px;
+  color: #e5f8ff;
+  border: 1px solid #83cdfc;
+  background: linear-gradient(#1e4f7bf2, #0c2646f5);
+  box-shadow: 0 4px 14px #03112555;
+  white-space: nowrap;
+  font:
+    700 clamp(11px, 1.1vw, 15px) / 1.5 'Microsoft YaHei',
+    sans-serif;
+  animation: swapPromptIn 0.26s ease-out;
+}
+.swapBubble.mine {
+  font-size: clamp(13px, 1.3vw, 18px);
+  color: #fff0be;
+  border-color: #ffe59c;
+  padding: 9px 16px;
+  box-shadow:
+    0 3px 16px #032035aa,
+    0 0 13px #4cbcff99;
+}
+.swapBubble.done {
+  color: #acffde;
+  border-color: #64eebb;
+  background: #0c3a37ee;
+}
+.swapBubble.exempt {
+  color: #d6e0e6;
+  border-color: #77909e;
+  background: #182733dc;
+}
+@keyframes swapPromptIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -28%) scale(0.93);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .swapBubble {
+    animation: none;
+  }
 }

@@ -3,10 +3,14 @@ import { HAND_DIST, TABLE_TOP, SEAT_YAW } from '../../src/tile-placement.js';
 
 // A translucent tapered volume plus a soft pool on the felt. Both are anchored
 // in table coordinates and share the same palette. No additional shadow pass.
-// Reuse two light volumes. The second one marks either a blue target or the river.
+// Reuse the source, target/river, and a lazily allocated pool of wall lights.
 export function createBeam(project) {
   const source = createVolume(project, 'source');
   const extra = createVolume(project, 'extra');
+  const wallLights = [],
+    exchangeLights = [];
+  let cast = null,
+    spans = [];
   const palette = {
     blue: '#2183ff',
     purple: '#bf49ff',
@@ -15,11 +19,61 @@ export function createBeam(project) {
     rainbow: '#f1bfff',
   };
   return (a, color) => {
-    source(a, a?.actor, palette[color], color === 'rainbow');
-    if ([5, 4].includes(a?.card)) extra(a, null, palette.green, false, true);
+    const seats = a?.card === 13 ? a.litSeats : null;
+    source(seats ? null : a, a?.actor, palette[color], color === 'rainbow');
+    if (seats) {
+      for (const seat of seats) {
+        exchangeLights[seat] ??= createVolume(project, 'swap-' + seat);
+        exchangeLights[seat](a, seat, palette.blue);
+      }
+    }
+    exchangeLights.forEach((light, seat) => {
+      if (!seats?.includes(seat)) light(null);
+    });
+    // Size one pool to each occupied wall section in world coordinates.
+    if (a?.card === 11 && cast !== a.id) {
+      for (const light of wallLights) light(null);
+      cast = a.id;
+      spans = wallSpans(project.wall?.() || []);
+      while (wallLights.length < spans.length)
+        wallLights.push(createVolume(project, 'wall-' + wallLights.length));
+    }
+    if (a?.card !== 11 && cast != null) {
+      cast = null;
+      spans = [];
+      for (const light of wallLights) light(null);
+    }
+    for (let i = 0; i < spans.length; i++) wallLights[i](a, null, palette.orange, false, false, spans[i]);
+    if (a?.card === 5) extra(a, null, palette.green, false, true);
     else if (color === 'blue' && a?.target != null) extra(a, a.target, '#3bc8ff');
     else extra(null);
   };
+}
+export function wallSpans(tiles) {
+  const sides = new Map();
+  for (const t of tiles) {
+    if (t.area !== 'wall' || !Number.isInteger(t.wallSlot)) continue;
+    const side = Math.floor(t.wallSlot / 34);
+    if (!sides.has(side)) sides.set(side, new Map());
+    sides.get(side).set(t.wallSlot % 17, t);
+  }
+  const spans = [];
+  for (const [side, stack] of sides) {
+    const order = [...stack.keys()].sort((a, b) => a - b);
+    for (let i = 0; i < order.length; i++) {
+      const first = i;
+      while (order[i + 1] === order[i] + 1) i++;
+      const a = stack.get(order[first]).position,
+        b = stack.get(order[i]).position;
+      spans.push({
+        x: (a.x + b.x) / 2,
+        z: (a.z + b.z) / 2,
+        yaw: (side * Math.PI) / 2,
+        width: Math.hypot(a.x - b.x, a.z - b.z) + 1.35,
+      });
+    }
+  }
+  return spans;
 }
 function createVolume(project, name) {
   const root = new THREE.Group();
@@ -94,7 +148,7 @@ function createVolume(project, name) {
   pool.renderOrder = 5;
   root.add(pool, cone);
   let key, start;
-  return (a, seat, tint, rainbow = false, river = false) => {
+  return (a, seat, tint, rainbow = false, river = false, span = null) => {
     root.visible = !!a;
     if (!a) {
       key = null;
@@ -110,27 +164,54 @@ function createVolume(project, name) {
       cone.scale.set(river ? 1.39 : 1.1, 1, river ? 1.39 : 0.4);
       pool.scale.set(river ? 1.39 : 1.1, river ? 3.475 : 1, 1);
       uniforms.tilt.value = river ? 0 : 4.3;
+      if (span) {
+        root.position.set(span.x, TABLE_TOP + 0.03, span.z);
+        root.rotation.y = span.yaw;
+        cone.position.z = pool.position.z = 0;
+        cone.scale.set(span.width / 9.6, 1, 0.24);
+        pool.scale.set(span.width / 9.3, 0.52, 1);
+        uniforms.tilt.value = 0;
+      }
       uniforms.tint.value.set(tint);
       uniforms.spectrum.value = rainbow ? 1 : 0;
     }
     const t = (performance.now() - start) / 1000;
     uniforms.time.value = t;
     uniforms.strength.value =
-      (river ? 0.66 : 1) * Math.min(1, 0.35 + t * 3) * (0.96 + 0.04 * Math.sin(t * 3));
+      (span ? 0.94 : river ? 0.66 : 1) * Math.min(1, 0.35 + t * 3) * (0.96 + 0.04 * Math.sin(t * 3));
   };
 }
 
 // Project the rounded mesh itself. Its convex hull follows all six faces at
 // any camera angle, including end-on views, without changing the hit mesh.
-export function goldOutline(ctx, mesh, camera, selected) {
-  const attr = mesh.geometry.attributes.position;
+// Reuse a small set of edge samples for pulsing overlays. The rounded box
+// has thousands of repeated vertices, which need not be sorted every frame.
+const outlinePoints = new WeakMap();
+function shape(geometry) {
+  if (outlinePoints.has(geometry)) return outlinePoints.get(geometry);
+  if (!geometry.boundingBox) geometry.computeBoundingBox();
+  const max = geometry.boundingBox.max,
+    points = [];
+  for (const x of [-1, 1])
+    for (const y of [-1, 1])
+      for (const z of [-1, 1]) {
+        for (const axis of ['x', 'y', 'z']) {
+          const v = new THREE.Vector3((max.x - 0.04) * x, (max.y - 0.04) * y, (max.z - 0.04) * z);
+          v[axis] = Math.sign(v[axis]) * max[axis];
+          points.push(v);
+        }
+      }
+  outlinePoints.set(geometry, points);
+  return points;
+}
+export function goldOutline(ctx, mesh, camera, selected, tint) {
   const m = new THREE.Matrix4()
     .multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     .multiply(mesh.matrixWorld);
   const p = new THREE.Vector3();
   const points = [];
-  for (let i = 0; i < attr.count; i++) {
-    p.fromBufferAttribute(attr, i).applyMatrix4(m);
+  for (const point of shape(mesh.geometry)) {
+    p.copy(point).applyMatrix4(m);
     points.push([((p.x + 1) * innerWidth) / 2, ((1 - p.y) * innerHeight) / 2]);
   }
   points.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
@@ -154,11 +235,11 @@ export function goldOutline(ctx, mesh, camera, selected) {
   for (const [x, y] of hull) ctx.lineTo(x, y);
   ctx.closePath();
   ctx.lineJoin = 'round';
-  ctx.shadowColor = '#ffab00';
+  ctx.shadowColor = tint || '#ffab00';
   ctx.shadowBlur = selected ? 14 : 7;
-  ctx.fillStyle = selected ? '#ffbd294d' : '#ffe09022';
+  ctx.fillStyle = tint ? tint + '77' : selected ? '#ffbd294d' : '#ffe09022';
   ctx.fill();
-  ctx.strokeStyle = selected ? '#e48100' : '#ffbc28';
+  ctx.strokeStyle = tint || (selected ? '#e48100' : '#ffbc28');
   ctx.lineWidth = selected ? 5 : 3;
   ctx.stroke();
   ctx.shadowBlur = 0;

@@ -118,7 +118,7 @@ const SOCIAL_ITEMS = [
   { id: 'egg', icon: '🥚', label: '鸡蛋', impact: '💦', color: '#f0d27b' },
 ];
 const EMOJI_REACTIONS = ['😄', '😍', '😉', '😭', '🤔', '🙄', '🤮', '🥵', '☠️', '👍', '👎', '🤏'];
-const INTERACTIVE_UI_SELECTOR = '.tactic, dialog, .strategyBox, .watchPanel, .orangePanel, .privateAnswer, .wheelStage, #inkLayer.drawing, .skillHud, .cardDetail, button, input, select, textarea, label, a[href], [role="button"], [role="switch"], .style-panel-content:not([hidden]), .ledger-panel:not([hidden]), .wait-hint-panel:not([hidden]), .score-card, .avatar.interactive, .emoji-menu, .social-menu, .help-overlay:not([hidden]), .dialog-overlay:not([hidden]), .quick-chat-panel:not([hidden]), .live-chat-panel .chat-messages:not(:empty)';
+const INTERACTIVE_UI_SELECTOR = '.skillDock, .tactic, dialog, .strategyBox, .watchPanel, .orangePanel, .privateAnswer, .wheelStage, #inkLayer.drawing, .skillHud, .cardDetail, button, input, select, textarea, label, a[href], [role="button"], [role="switch"], .style-panel-content:not([hidden]), .ledger-panel:not([hidden]), .wait-hint-panel:not([hidden]), .score-card, .avatar.interactive, .emoji-menu, .social-menu, .help-overlay:not([hidden]), .dialog-overlay:not([hidden]), .quick-chat-panel:not([hidden]), .live-chat-panel .chat-messages:not(:empty)';
 const chat = createTableChat({
   scoreboard: scoreboardRoot,
   effects: document.querySelector('#chatEffects'),
@@ -1385,12 +1385,19 @@ function applyTileUpdate(tile) {
       nextMesh.position.copy(oldMesh.position);
       nextMesh.quaternion.copy(oldMesh.quaternion);
       nextMesh.scale.copy(oldMesh.scale);
+      nextMesh.userData.flight = oldMesh.userData.flight;
       tileGroup.remove(oldMesh);
       tileFactory.disposeMesh(oldMesh);
     }
     tileMeshes.set(tile.id, nextMesh); tileGroup.add(nextMesh);
   }
   updateTilePose(tile, tile.heldBy === mySeat);
+  const movingMesh = tileMeshes.get(tile.id);
+  if (tile.safeDiscard && tile.area === 'table' && previous.area === 'hand') {
+    movingMesh.userData.flight = {
+      start:performance.now(), from:movingMesh.position.clone(), rotation:movingMesh.quaternion.clone()
+    };
+  } else if (!tile.safeDiscard || tile.area !== 'table') delete movingMesh.userData.flight;
   // On a face-down return, keep only this player's already visible face
   // until the normal drop has turned it towards the felt. No wall identities
   // are sent to other seats. A new pickup supersedes the pending mask.
@@ -1990,6 +1997,17 @@ function animate() {
     if (heldIds.includes(id)) continue;
     const p = mesh.userData.targetPosition;
     const q = mesh.userData.targetQuaternion;
+    const flight = mesh.userData.flight;
+    if (flight) {
+      const t = Math.min(1, (performance.now()-flight.start)/490);
+      const u = t*t*(3-2*t);
+      mesh.position.lerpVectors(flight.from,p,u);
+      mesh.position.y += 1.56*4*t*(1-t);
+      mesh.quaternion.slerpQuaternions(flight.rotation,q,u);
+      if (mesh.userData.stamp) mesh.userData.stamp.visible = t >= .92;
+      if (t<1) continue;
+      delete mesh.userData.flight;
+    }
     if (p) mesh.position.lerp(p, alpha);
     if (q) mesh.quaternion.slerp(q, alpha);
     if (mesh.userData.maskOnLanding && Math.abs(mesh.quaternion.dot(q)) > .9995) {
@@ -2000,10 +2018,13 @@ function animate() {
   for (const [id, marker] of discardHintMarkers) {
     const mesh = tileMeshes.get(id);
     if (!mesh) continue;
+    // Don't overlap the private risk labels or manual skill selections.
+    marker.visible=!skillUI.tableLocked();
     const markerY = mesh.position.y + TILE_H / 2 + .16;
     marker.position.set(mesh.position.x, markerY, mesh.position.z);
     const label = discardHintRecommendedLabels.get(id);
     if (label) {
+      label.visible=marker.visible;
       label.position.set(mesh.position.x, markerY + .29, mesh.position.z);
     }
   }
@@ -2154,6 +2175,7 @@ function projectToScreen(v) {
 const skillProjection = {
   hover:()=>hoveredTileId,
   mesh:id=>tileMeshes.get(id),
+  wall:()=>[...tiles.values()].filter(t=>t.area==='wall'),
   scene:()=>scene,
   camera:()=>camera,
   center:()=>projectToScreen(new THREE.Vector3(0,TABLE_TOP+2.2,0)),

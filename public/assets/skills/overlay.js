@@ -168,7 +168,8 @@ export function createSpotlight(project) {
       a?.target,
       moving ? age : '',
       selected,
-      confirmed,
+      [...confirmed].join(','),
+      a?.focus?.length ? a.focus.join(',') + Math.floor(now / 32) : '',
       innerWidth,
       innerHeight,
       mesh?.matrixWorld.elements.join(','),
@@ -184,7 +185,21 @@ export function createSpotlight(project) {
     if (a) ctx.fillRect(0, 0, innerWidth, innerHeight);
     if (moving)
       drawTargetArc(ctx, project.hand(trail.actor), project.hand(trail.target), age, reduced.matches);
-    if (mesh) goldOutline(ctx, mesh, project.camera(), confirmed);
+    function outline(id, solid, tint) {
+      const m = project.mesh(id);
+      if (!m) return;
+      m.updateWorldMatrix(true, false);
+      goldOutline(ctx, m, project.camera(), solid, tint);
+    }
+    if (mesh && !confirmed.has(selected)) outline(selected, false);
+    for (const id of confirmed) outline(id, true);
+    if (a?.focus?.length) {
+      ctx.save();
+      ctx.globalAlpha = reduced.matches ? 0.85 : 0.63 + 0.37 * Math.cos(now * 0.008);
+      const tint = color === 'orange' ? '#ffa42e' : color === 'blue' ? '#55cfff' : '#55ffc3';
+      for (const id of a.focus) outline(id, true, tint);
+      ctx.restore();
+    }
   }
   // Catch confirmations even if another packet ends the skill before the next frame.
   draw.target = (a) => {

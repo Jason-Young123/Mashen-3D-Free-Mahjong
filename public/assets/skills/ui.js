@@ -323,6 +323,7 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
   }
   function available() {
     renderAlarms(nowServer());
+    tactics.refreshTiles();
     if (!state?.enabled || !state.dealt) return;
     const all = [...tiles().values()];
     const hs = [0, 1, 2, 3].map((s) => all.filter((t) => (t.handSeat ?? t.fromHand) === s));
@@ -414,7 +415,7 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
       players().filter((p) => p?.connected).length;
     const mine = a?.actor === seat;
     const hit =
-      mine && a.phase === 'draw' && Number.isInteger(state.drawn)
+      mine && a.card === 1 && ['discard', 'draw'].includes(a.phase) && Number.isInteger(state.drawn)
         ? { card: a.card, face: state.drawn, target: a.target }
         : !a && result;
     hud.classList.toggle('withResult', !!hit);
@@ -428,20 +429,20 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
       hud.dataset.color = 'blue';
       ok.hidden = cancel.hidden = timer.hidden = true;
       title.textContent = cards[hit.card].name + ' · ' + label(hit.target);
-      const action = ['抽中', a ? '选中' : '已弃置', '已永久明置'][hit.card];
+      const action = ['抽中', a?.phase === 'discard' ? '正在弃置' : '已弃置', '已永久明置'][hit.card];
       help.textContent =
         action +
         '　' +
         faceName(hit.face) +
-        (a ? '　·　等待对方补摸' : hit.card === 0 ? '　·　无手牌可换，已归还' : '');
+        (a?.phase === 'draw' ? '　·　等待对方补摸' : hit.card === 0 ? '　·　无手牌可换，已归还' : '');
       return;
     }
     hud.hidden =
       !a ||
       ['gain', 'shuffle', 'spin'].includes(a.phase) ||
       (a.phase === 'swap' && a.targets.includes(seat)) ||
-      (a.phase === 'draw' && a.target === seat) ||
-      (mine && !['choose', 'draw', 'stars', 'allin', 'swap'].includes(a.phase));
+      (a.phase === 'draw' && a.drawer === seat) ||
+      (mine && !['choose', 'discard', 'draw', 'stars', 'allin', 'swap'].includes(a.phase));
     timer.hidden = !a?.deadline;
     if (!a) return;
     title.textContent =
@@ -457,8 +458,10 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
             ? '点击闪烁头像选择目标'
             : '选中 ' + label(target) + '，请确认'
           : '正在选择目标',
+        pick: '正在挑选对方手牌',
+        discard: '弃牌入河',
         give: '正在挑选交回的手牌',
-        draw: '等待对方指定牌头补摸',
+        draw: a.card === 5 ? '正在选择河牌' : a.card === 4 ? '正在选择补摸位置' : '等待对方指定牌头补摸',
         select: '正在选择麻将牌',
         swap: '等待各家选牌　' + state.submitted?.length + ' / ' + a.targets.length,
         draft: '正在挑选技能牌',
@@ -488,7 +491,10 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
       if (!seats.has(t.openSeat)) seats.set(t.openSeat, new Set());
       seats.get(t.openSeat).add(t.openUntil);
     }
-    if (expired) expireReveals(now);
+    if (expired) {
+      expireReveals(now);
+      tactics.refreshTiles();
+    }
     for (const board of boards.querySelectorAll('.score-card')) {
       const ends = seats.get(Number(board.dataset.seat));
       let alarm = board.querySelector('.revealAlarm');
@@ -521,6 +527,38 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
     if (nextExpiry !== Infinity) renderAlarms(now);
   }
   setInterval(tick, 100);
+  function showOutcome(outcome) {
+    if (!outcome || outcome.actor === seat) return;
+    const board = boards.querySelector('.score-card[data-seat="' + outcome.actor + '"]');
+    if (!board) return;
+    const rect = board.getBoundingClientRect();
+    const tag = element(
+      'span',
+      'skillOutcome',
+      document.body,
+      outcome.cancelled ? '技能取消' : '技能发动完毕',
+    );
+    tag.classList.toggle('cancelled', outcome.cancelled);
+    const w = tag.offsetWidth,
+      h = tag.offsetHeight;
+    let x = board.classList.contains('right') ? rect.left - w - 10 : rect.right + 10;
+    let y = rect.top + (rect.height - h) / 2;
+    if (x + w > innerWidth - 5 || x < 5) {
+      x = rect.left + (rect.width - w) / 2;
+      y = rect.bottom + 8;
+    }
+    tag.style.left = Math.max(4, Math.min(innerWidth - w - 4, x)) + 'px';
+    tag.style.top = Math.min(innerHeight - h - 6, y) + 'px';
+    tag.animate(
+      [
+        { opacity: 0, transform: 'translateY(6px)' },
+        { opacity: 1, transform: 'none', offset: 0.1 },
+        { opacity: 1, offset: 0.57 },
+        { opacity: 0, transform: 'translateY(-9px)' },
+      ],
+      { duration: 2200, fill: 'forwards' },
+    ).onfinish = () => tag.remove();
+  }
   function update(next, reset = false) {
     const prior = state;
     if (reset || next.active) wallGuardUntil = 0;
@@ -538,7 +576,10 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
         renderHud();
       }, 3200);
     }
-    if (reset) lights.reset();
+    if (reset) {
+      lights.reset();
+      document.querySelectorAll('.skillOutcome').forEach((tag) => tag.remove());
+    } else showOutcome(next.outcome);
     lights.target(next.active || next.flash);
     if (next.active && modal.dataset.history) clearDetail();
     history.update(next);
@@ -564,7 +605,7 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
     if (state.active && (reset || prior?.active?.id !== state.active.id)) cast(state.active);
     if (next.flash) {
       flash = next.flash;
-      if (!result && !(flash.card === 1 && flash.target === seat))
+      if (!result)
         inform(
           label(flash.actor) +
             ' 对' +
@@ -581,7 +622,7 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
         }
       }, 1800);
     }
-    if (next.active?.target === seat && prior?.active?.phase === 'choose' && next.active.phase !== 'give')
+    if (next.active?.target === seat && prior?.active?.phase === 'choose')
       inform(label(next.active.actor) + ' 对你发动了「' + cards[next.active.card].name + '」', 2100);
     tactics.update(next, reset);
     renderCards(!reset && !prior?.dealt && state.dealt);
@@ -625,10 +666,17 @@ export function createSkillUI({ seat, send, players, tiles, project, inform, exp
         (a.phase === 'swap'
           ? a.targets.includes(seat)
           : a.phase === 'draw'
-            ? a.target === seat
+            ? a.drawer === seat
             : a.actor === seat) &&
-        (t?.handSeat === seat || t?.area === 'wall' || (a.card === 5 && t?.area === 'table'));
-      lights(a, valid ? hover : null, false);
+        (a.phase === 'draw'
+          ? a.card === 5
+            ? t?.area === 'table'
+            : t?.area === 'wall'
+          : a.phase === 'head'
+            ? t?.area === 'wall'
+            : (t?.handSeat === seat && !(a.card === 15 && t.wild)) ||
+              ([6, 14].includes(a.card) && t?.area === 'wall'));
+      lights(a, valid ? hover : null, tactics.selected());
       tactics.frame();
     },
     canDrop: (s) => canAccess(state, seat, s),

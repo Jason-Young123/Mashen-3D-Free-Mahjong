@@ -185,10 +185,17 @@ try {
   assert.deepEqual(a.state.answer.faces, queryFaces);
   assert.equal(a.state.answer.risk.length, queryFaces.length);
   await confirm();
+  const focus = async (msg, n, p = a) => {
+    p.send('SKILL_FOCUS', msg);
+    await until(() => peers.every((peer) => peer.state.active?.focus?.length === n), 'public focus ' + n);
+    peers.forEach((peer) => assert.deepEqual(peer.state.active.focus, a.state.active.focus));
+  };
   await play(10, 'head');
+  await focus({ head: top(), direction: 1 }, 4);
   await confirm({ head: top(), direction: 1 }, 'reorder');
   assert.equal(a.state.preview.length, 4);
   assert(!b.state.preview);
+  assert(peers.every((p) => p.state.active.focus.length === 4));
   await confirm({ order: [2, 1, 0, 3] });
   check();
   await play(11, 'stars');
@@ -197,18 +204,28 @@ try {
   await phase(null, 4000);
   await play(6, 'select');
   const header = [...a.map.values()].find((t) => t.area === 'wall' && t.wallSlot === 0);
+  await focus({ head: header.id, direction: 1 }, 2);
+  const predicted = a.state.active.focus[1];
+  assert.equal(a.map.get(predicted).layer, 1);
   const sent = hand(a)[0];
   await confirm({ head: header.id, direction: 1, ids: [sent] });
+  assert(hand(a).includes(predicted));
   assert.equal(a.map.get(sent).wallSlot, 17);
   assert.equal(a.map.get(header.id).wallSlot, 0);
   check();
   await play(14, 'select');
   const slot = top();
+  await focus({ head: slot, slot }, 1);
   await confirm({ head: slot, slot, ids: hand(a).slice(0, 1) });
   check();
   await play(4, 'select');
   const ids = hand(a).slice(0, 3);
-  await confirm({ head: top(), direction: 1, ids });
+  await confirm({ ids }, 'discard');
+  assert(hand(a).length === 1 && ids.every((id) => peers.every((p) => p.map.get(id).safeDiscard)));
+  a.send('SKILL_CANCEL');
+  await phase('draw');
+  await focus({ head: top(), direction: 1 }, 3);
+  await confirm({ head: top(), direction: 1 });
   check();
   assert(ids.every((id) => a.map.get(id).safeDiscard));
   assert(!('noWin' in a.state));
@@ -219,18 +236,42 @@ try {
     'hu after skill',
   );
   await reject(b, 'PLAYER_ACTION', { action: 'hu' });
+  await grab(c, ids[1]);
+  assert(c.map.get(ids[1]).safeDiscard);
+  await drop(c, ids[1], null);
+  await until(
+    () => peers.every((p) => p.map.get(ids[1]).area === 'table' && p.map.get(ids[1]).position.x === 1),
+    'marked discard moved',
+  );
+  assert(peers.every((p) => p.map.get(ids[1]).safeDiscard && p.state.safe));
+  await grab(c, ids[1]);
+  c.send('CANCEL_GRAB', { tileId: ids[1] });
+  await until(
+    () => peers.every((p) => p.map.get(ids[1]).area === 'table' && p.map.get(ids[1]).safeDiscard),
+    'undo restores seal',
+  );
   await play(5, 'select');
-  await confirm({ ids: hand(a).slice(0, 1), river: ids[1] });
+  await confirm({ ids: hand(a).slice(0, 1) }, 'discard');
+  await phase('draw');
+  await focus({ river: ids[1] }, 1);
+  await confirm({ river: ids[1] });
+  assert(peers.every((p) => !p.map.get(ids[1]).safeDiscard));
   check();
   assert(hand(a).includes(ids[1]));
   await play(0, 'choose');
-  await confirm({ target: 1 }, 'give');
+  await confirm({ target: 1 }, 'pick');
+  await confirm({ tileId: hand(b)[0] }, 'give');
   assert(Number.isInteger(a.state.drawn) && b.state.drawn == null);
   await confirm({ ids: hand(a).slice(0, 1) });
   check();
   await play(1, 'choose');
   const beforeBridge = hand(b);
-  await confirm({ target: 1 }, 'draw');
+  await confirm({ target: 1 }, 'pick');
+  await confirm({ tileId: hand(b)[1] }, 'discard');
+  const away = beforeBridge.find((id) => !hand(b).includes(id));
+  assert.equal(hand(b).length, 3);
+  assert(peers.every((p) => p.map.get(away).safeDiscard && p.map.get(away).riverSeat === 1));
+  await phase('draw');
   const chosen = a.state.drawn;
   const others = [b, c, d];
   assert(Number.isInteger(chosen) && others.every((p) => p.state.drawn == null));
@@ -238,8 +279,18 @@ try {
   const removed = beforeBridge.find((id) => !hand(b).includes(id));
   assert.equal(faceId(a.map.get(removed)), chosen);
   assert.equal(a.state.result.face, chosen);
+  assert(peers.every((p) => p.state.outcome?.actor === 0 && !p.state.outcome.cancelled));
   assert(others.every((p) => !p.state.result));
   check();
+  await grab(c, away);
+  await drop(c, away, c.s);
+  await until(
+    () => peers.every((p) => p.map.get(away).handSeat === c.s && !p.map.get(away).safeDiscard),
+    'mark removed on hand entry',
+  );
+  await grab(c, away);
+  await drop(c, away, null);
+  assert(!c.map.get(away).safeDiscard);
   await play(2, 'choose');
   await confirm({ target: 1 });
   const opened = hand(b).find((id) => b.map.get(id).publicFace);

@@ -22,9 +22,11 @@ function room(t, testEast = true, shuffle = (a) => a) {
     ]),
   );
   const messages = [];
+  const wall = [];
   const moves = [];
   const game = createSkills({
     testEast,
+    wall: () => wall,
     online: () => members,
     hand: (s) => ids[s],
     tile: (k) => ts[k],
@@ -47,7 +49,7 @@ function room(t, testEast = true, shuffle = (a) => a) {
     for (const s of members) send(s, 'READY');
   };
   start();
-  return { game, send, start, members, ts, ids, messages, moves, tick: (n) => t.mock.timers.tick(n) };
+  return { game, send, start, members, ts, ids, messages, moves, wall, tick: (n) => t.mock.timers.tick(n) };
 }
 test('63 cards, 20 different East cards, even late arrivals never exceed stock', (t) => {
   const { game, send, members } = room(t);
@@ -127,6 +129,9 @@ test('stale confirmations, double casts, critical disconnects and held locks', (
   assert.deepEqual(game.snapshot(1).locked, []);
   members.splice(1, 1);
   game.refresh(1);
+  assert.deepEqual(game.state.active.targets, [0, 2]);
+  members.splice(1, 1);
+  game.refresh(2);
   assert(!game.state.active);
   assert(game.snapshot(0).mine.includes(13));
   send(0, 'PLAY', { card: 8 });
@@ -164,7 +169,8 @@ test('allin excluded from target group, one tile queries and empty wall gates', 
     wallCount: 0,
   };
   assert.deepEqual(eligibility(0, x).targets, [3]);
-  assert(eligibility(13, x).reason);
+  assert.deepEqual(eligibility(13, x).targets, [0, 1, 3]);
+  assert(eligibility(13, { ...x, sizes: [0, 0, 2, 1] }).reason);
   for (const i of [4, 6, 10, 11, 14]) assert(eligibility(i, x).reason);
   for (const i of [5, 7, 8, 9, 12, 15, 16, 17, 18, 19]) assert(!eligibility(i, x).reason);
   assert(eligibility(7, { ...x, hasWild: true }).reason);
@@ -227,16 +233,19 @@ test('知己知彼+ merges multiple opponents and ignores offline, empty and sel
 });
 
 test('empty wall discard and immediate reveal send the correct face once, only to the actor', (t) => {
-  const { send, ts, game, messages, moves } = room(t);
+  const { send, ts, game, messages, moves, tick } = room(t);
   ts.d.value = 1;
   send(0, 'PLAY', { card: 1 });
   send(0, 'CANCEL');
-  assert(messages.every((m) => !m.result && !m.flash));
+  assert(messages.every((m) => !m.result && !m.flash && m.outcome.cancelled));
   send(0, 'PLAY', { card: 1 });
   send(0, 'CONFIRM', { target: 1 });
+  send(0, 'CONFIRM', { tileId: 'd' });
+  assert.equal(game.state.active.phase, 'discard');
+  tick(600);
   assert.deepEqual(moves, [{ seat: 1, kind: 'discard', ids: ['d'] }]);
   assert.equal(messages[0].result.face, 0);
-  assert(messages.slice(1).every((m) => !m.result && m.flash.target === 1));
+  assert(messages.slice(1).every((m) => !m.result && m.outcome.actor === 0 && !m.outcome.cancelled));
   assert(!game.snapshot(0).result);
   ts.d.publicFace = true;
   ts.e.wild = true;
@@ -245,4 +254,102 @@ test('empty wall discard and immediate reveal send the correct face once, only t
   assert(ts.e.publicFace);
   assert.equal(messages[0].result.face, 34);
   assert(messages.slice(1).every((m) => !m.result && m.flash.target === 1));
+});
+for (const card of [0, 1]) {
+  for (const mode of ['permanent', 'temporary', 'expired', 'hidden']) {
+    test('opponent pick ' + card + ' / ' + mode, (t) => {
+      const { game, ids, ts, tick, send, messages } = room(t, true, (a) => a);
+      ids[1].push('g', 'h');
+      ts.g = { ...ts.d, id: 'g', value: 7, publicFace: true };
+      ts.h = { ...ts.d, id: 'h', value: 8, openUntil: 1100 };
+      ts.d.publicFace = true;
+      send(0, 'PLAY', { card });
+      send(0, 'CONFIRM', { target: 1 });
+      send(0, 'CONFIRM', { tileId: 'a' });
+      assert.equal(game.state.active.phase, 'pick');
+      if (mode === 'expired') {
+        tick(101);
+        send(0, 'CONFIRM', { tileId: 'h', visible: true });
+        assert.equal(game.state.active.phase, 'pick');
+      }
+      const chosen = mode === 'permanent' ? 'g' : mode === 'hidden' ? 'e' : 'h';
+      if (mode === 'hidden') {
+        ts.h.openUntil = 0;
+        ids[1].reverse();
+      }
+      send(0, 'CONFIRM', { tileId: chosen });
+      assert.equal(messages[0].drawn, { permanent: 6, temporary: 7, expired: 4, hidden: 7 }[mode]);
+      assert(messages.slice(1).every((m) => m.drawn == null && !m.result));
+      assert.equal(game.state.active.phase, card === 0 ? 'give' : 'discard');
+    });
+  }
+}
+
+for (const card of [1, 4, 5]) {
+  for (const duringFlight of [true, false]) {
+    test(
+      'disconnect after discard resolves once ' +
+        card +
+        ' / ' +
+        (duringFlight ? 'in flight' : 'awaiting refill'),
+      (t) => {
+        const { game, send, tick, members, wall, messages, moves } = room(t);
+        wall.push(...[0, 1, 2].map((i) => ({ id: 'w' + i, layer: 0, wallSlot: i, area: 'wall' })));
+        send(0, 'PLAY', { card });
+        const seat = card === 1 ? 1 : 0;
+        if (card === 1) {
+          send(0, 'CONFIRM', { target: 1 });
+          send(0, 'CONFIRM', { tileId: 'e' });
+        } else send(0, 'CONFIRM', { ids: card === 4 ? ['a', 'b'] : ['a'] });
+        assert.equal(game.state.active.phase, 'discard');
+        send(seat, 'CANCEL');
+        tick(599);
+        assert.equal(moves.length, 1);
+        if (!duringFlight) {
+          tick(1);
+          assert.equal(game.state.active.phase, 'draw');
+          send(seat, 'CANCEL');
+          send(seat, 'FOCUS', { head: 'w1', direction: 1 });
+        }
+        members.splice(members.indexOf(seat), 1);
+        game.refresh(seat);
+        tick(1200);
+        assert.equal(game.state.active, null);
+        assert.deepEqual(game.state.played[0], [card]);
+        assert.equal(moves.length, 2);
+        assert.equal(moves[1].seat, seat);
+        assert.equal(moves[1].take.length, moves[0].ids.length);
+        assert.equal(moves[1].take[0], card === 5 ? 'a' : duringFlight ? 'w0' : 'w1');
+        assert(members.every((s) => messages[s].outcome?.cancelled === false));
+      },
+    );
+  }
+}
+test('cancel before commitment refunds exactly once, old packets cannot discard', (t) => {
+  const { send, game, moves, messages } = room(t);
+  send(0, 'PLAY', { card: 1 });
+  send(0, 'CONFIRM', { target: 1 });
+  const epoch = game.state.epoch;
+  send(0, 'CANCEL');
+  send(0, 'CONFIRM', { epoch, tileId: 'd' });
+  assert(messages.every((m) => m.outcome.cancelled));
+  assert.equal(game.snapshot(0).mine.filter((x) => x === 1).length, 1);
+  assert.equal(moves.length, 0);
+});
+
+test('one-tile players exchange, empty and locked seats never block', (t) => {
+  const { game, send, tick, moves } = room(t);
+  game.state.allin[1] = true;
+  send(0, 'PLAY', { card: 13 });
+  assert.deepEqual(game.state.active.litSeats, [0, 1, 2]);
+  assert.deepEqual(game.state.active.targets, [0, 2]);
+  send(2, 'CONFIRM', { ids: ['f'] });
+  send(0, 'CONFIRM', { ids: ['a'] });
+  assert.equal(game.state.active.phase, 'shuffle');
+  tick(1900);
+  assert.equal(game.state.active, null);
+  assert.deepEqual(moves[0].swaps, [
+    [2, 0, 'f'],
+    [0, 2, 'a'],
+  ]);
 });

@@ -53,15 +53,16 @@ export const cards = [
   [
     '顺手牵羊',
     3,
-    '随机抽取对手 1 张手牌，再从自己原有的手牌中选 1 张交给对方。',
+    '选取对手 1 张手牌，再从自己原有的手牌中选 1 张交给对方。',
     enemy + '自己未进入 allin。',
+    '透明牌按所选牌交换，暗牌从全部暗牌中随机抽取。',
   ],
   [
     '过河拆桥',
     3,
-    '随机弃置对手 1 张手牌，由对方从牌堆顶补摸 1 张。',
+    '选取对手 1 张手牌弃置，由对方从牌堆顶补摸 1 张。',
     enemy,
-    '牌墙为空时只弃置，不补摸。',
+    '透明牌按所选牌弃置，暗牌从全部暗牌中随机抽取。牌墙为空时只弃置。',
   ],
   [
     '指点迷津',
@@ -76,9 +77,9 @@ export const cards = [
   [
     '容我三思',
     4,
-    '将 1 张手牌放回牌堆顶，从牌堆底抽取 1 张。',
+    '将 1 张手牌放回牌头，从牌尾摸取 1 张未被覆盖的牌。',
     wallGreen,
-    '选定牌头和摸牌方向。牌头满墩时向前延伸一墩，牌尾取下层，剩余牌自动落下。',
+    '从牌头沿摸牌方向的反方向寻找，取第一张未被覆盖的牌。牌头满墩时向前延伸一墩。',
   ],
   [
     'allin！',
@@ -94,25 +95,9 @@ export const cards = [
     '',
     '离线或手牌不足 2 张显示 /，空牌墙显示 0。',
   ],
-  [
-    '明察秋毫',
-    4,
-    '指定花色，查看其余各家立起手牌中该花色的准确张数。',
-    other,
-    '没有立起手牌显示 /。',
-  ],
-  [
-    '夜观天象+',
-    3,
-    '选择牌头与方向，查看牌堆顶 4 张牌并按任意顺序放回。不足 4 张时查看全部。',
-    wall,
-  ],
-  [
-    '夜观天象',
-    4,
-    '随机明置牌墙表层 5 张牌，不足时全部明置。仅自己可见，各张牌首次离墙时失效。',
-    wall,
-  ],
+  ['明察秋毫', 4, '指定花色，查看其余各家立起手牌中该花色的准确张数。', other, '没有立起手牌显示 /。'],
+  ['夜观天象+', 3, '选择牌头与方向，查看牌堆顶 4 张牌并按任意顺序放回。不足 4 张时查看全部。', wall],
+  ['夜观天象', 4, '随机明置牌墙表层 5 张牌，不足时全部明置。仅自己可见，各张牌首次离墙时失效。', wall],
   [
     '运筹帷幄',
     3,
@@ -124,7 +109,7 @@ export const cards = [
     '斗转星移',
     2,
     '每位符合条件的玩家各选 1～2 张手牌，系统洗牌后随机交换。每人收发数量相等。',
-    '至少两名在线玩家各有 2 张以上立起手牌且未进入 allin。',
+    '至少两名在线玩家有立起的手牌且未进入 allin。',
     '仅两人参与且数量不同时，各换 1 张，多选的一张随机保留。',
   ],
   ['容我三思+', 3, '指定 1 张手牌，与牌墙任意位置的 1 张牌交换。', wallGreen],
@@ -135,7 +120,7 @@ export const cards = [
     3,
     '查看每种手牌打出后是否会点炮。',
     other + '自己至少有 1 张立起手牌。',
-    '同名牌合并。任意一家可胡即显示点炮，不公开具体方位。',
+    '结果标在每张手牌上方。任意一家可胡即显示点炮，不公开具体方位。',
   ],
   [
     '精挑细选',
@@ -144,13 +129,7 @@ export const cards = [
     '',
     '未选牌回到牌池。每人每局至多获得一次 allin！',
   ],
-  [
-    '无中生有',
-    4,
-    '从未上场的技能牌中随机获得 2 张，加入技能槽。',
-    '',
-    '每人每局至多获得一次 allin！',
-  ],
+  ['无中生有', 4, '从未上场的技能牌中随机获得 2 张，加入技能槽。', '', '每人每局至多获得一次 allin！'],
 ].map(([name, copies, description, condition, note = ''], id) => ({
   id,
   name,
@@ -174,8 +153,7 @@ export const cards = [
 export const order = [0, 1, 2, 3, 13, 7, 6, 14, 4, 5, 15, 9, 8, 11, 10, 16, 17, 18, 19, 12];
 export const sortCards = (a, b) => order.indexOf(a) - order.indexOf(b);
 export const canMove = (state) => !!state?.dealt && !state.active;
-export const canAccess = (state, seat, hand) =>
-  canMove(state) && (hand == null || hand < 0 || hand === seat);
+export const canAccess = (state, seat, hand) => canMove(state) && (hand == null || hand < 0 || hand === seat);
 export const cancelLocked = (state) => !!state?.active;
 export const riverTile = (t) =>
   t?.area === 'table' &&
@@ -183,7 +161,7 @@ export const riverTile = (t) =>
   t.faceUp &&
   Math.max(Math.abs(t.position.x), Math.abs(t.position.z)) < 7;
 export function eligibility(id, { seat, members, sizes, allin, hasWild, normal, exposable, wallCount }) {
-  const eligible = members.filter((s) => !allin[s] && sizes[s] > 1);
+  const eligible = members.filter((s) => !allin[s] && sizes[s] >= (id === 13 ? 1 : 2));
   const targets = id === 13 ? eligible : eligible.filter((s) => s !== seat && (id !== 2 || exposable[s]));
   let reason = '';
   if (id < 4 && !targets.length) reason = '没有可选对手';

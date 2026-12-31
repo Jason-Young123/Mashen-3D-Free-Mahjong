@@ -64,8 +64,7 @@ for (const shape of [[1], [2], [1, 1], [2, 1], [1, 2], [1, 1, 1], [2, 2], [2, 1,
       for (let start = 0; start < 68; start++) {
         const { ts, hs, outgoing, packets, list, returned, run } = scenario(start, dir, shape);
         const old = structuredClone(ts),
-          tail = list.at(-1),
-          survivor = shape.at(-1) === 2 ? list.at(-2) : null;
+          tail = list.at(-shape.at(-1));
         const destination = shape[0] === 2 ? at(start - dir) : at(start, list.length === 1 ? 0 : 1);
         assert.equal(run(), true);
         assert.equal(returned.wallSlot, destination);
@@ -77,25 +76,9 @@ for (const shape of [[1], [2], [1, 1], [2, 1], [1, 2], [1, 1, 1], [2, 2], [2, 1,
         assert.equal(tail.area, 'hand');
         assert(!('wallSlot' in tail));
         assert.equal(packets.length, 1);
-        assert.deepEqual(
-          new Set(packets[0].map((t) => t.id)),
-          new Set([returned.id, tail.id, ...(survivor ? [survivor.id] : [])]),
-        );
-        for (const t of list.slice(0, -1)) {
-          const before = old.get(t.id);
-          if (t !== survivor) assert.deepEqual(t, before);
-          else {
-            const slot = before.wallSlot - 17;
-            assert.deepEqual(t, {
-              ...before,
-              wallSlot: slot,
-              layer: 0,
-              position: poses[slot].position,
-              depthBias: 0,
-              revision: 1,
-            });
-          }
-        }
+        assert.deepEqual(new Set(packets[0].map((t) => t.id)), new Set([returned.id, tail.id]));
+        const remaining = list.filter((t) => t !== tail);
+        for (const t of remaining) assert.deepEqual(t, old.get(t.id));
         const groups = stacks(ts.values());
         for (const col of groups) {
           assert.deepEqual(
@@ -109,7 +92,7 @@ for (const shape of [[1], [2], [1, 1], [2, 1], [1, 2], [1, 1, 1], [2, 2], [2, 1,
         const seq = groups
           .flatMap((_, k) => groups[(hi + dir * k + groups.length) % groups.length])
           .map((t) => t.id);
-        assert.deepEqual(seq, [returned.id, ...list.slice(0, -1).map((t) => t.id)]);
+        assert.deepEqual(seq, [returned.id, ...remaining.map((t) => t.id)]);
         assert.equal(new Set(groups.flat().map((t) => t.wallSlot)).size, list.length);
       }
   });
@@ -156,4 +139,23 @@ test('38 faces sort in suit order, retain IDs in selectors, and merge only exact
   assert.deepEqual(mixed, before);
   assert.equal(gradeNames[cards[8].quality], '精良');
   assert.equal(gradeNames[cards[17].quality], '史诗');
+});
+
+test('tail skips a gap and a loose cover across a corner, leaving the lower tile in place', () => {
+  for (const dir of [-1, 1]) {
+    const { ts, run, list, hs } = scenario(dir === 1 ? 66 : 1, dir, [1, 2, 0, 1]);
+    const [head, top, bottom, covered] = list;
+    ts.set('lid', { id: 'lid', area: 'table', standing: false, ...poses[covered.wallSlot + 17] });
+    assert.equal(planCycle(ts, head.id, dir).tail, top);
+    assert(run());
+    assert.deepEqual(hs[0], [top.id]);
+    assert.equal(bottom.layer, 0);
+    assert.equal(covered.area, 'wall');
+  }
+});
+test('no exposed wall tile cannot be committed', () => {
+  const { ts, run, list } = scenario(0, 1, [1, 1]);
+  for (const t of list)
+    ts.set('lid' + t.id, { id: 'lid' + t.id, area: 'table', standing: false, ...poses[t.wallSlot + 17] });
+  assert(!run());
 });

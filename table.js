@@ -839,7 +839,10 @@ export function createTable(config) {
         )
           return reject('allin 已锁定听口，请直接打出摸到的牌');
       }
-      const discarded = !inHand && !plan.wallSlots && items.some((item) => item.faceUp);
+      // Relocating a marked tile isn't a fresh discard. Only a new ordinary
+      // discard may end the current protection against calling a win.
+      const discarded =
+        !inHand && !plan.wallSlots && items.some((item, i) => item.faceUp && !prepared[i].safeDiscard);
       for (const [index, tile] of prepared.entries()) {
         Object.assign(tile, plan.placements[index], {
           heldBy: null,
@@ -849,9 +852,11 @@ export function createTable(config) {
         });
         if (!inHand) delete tile.allinDraw;
         else if (skills.state.allin[seat] && tile.grabOrigin?.handSeat !== seat) tile.allinDraw = true;
-        delete tile.safeDiscard;
-        delete tile.riverSeat;
-        if (discarded && tile.faceUp) tile.riverSeat = seat;
+        if (inHand) delete tile.safeDiscard;
+        if (!tile.safeDiscard) {
+          delete tile.riverSeat;
+          if (discarded && tile.faceUp) tile.riverSeat = seat;
+        }
         if (!plan.wallSlots) delete tile.wallSlot;
         delete tile.grabOrigin;
         if (!inHand || grouped) tile.revision++;

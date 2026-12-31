@@ -1,5 +1,15 @@
-import { cards, order, sortCards, eligibility, faceId, skillHand, suits, rules } from './catalog.js';
-import { stacks, uncovered, wallHead, reorderWall } from './wall.js';
+import {
+  cards,
+  order,
+  sortCards,
+  eligibility,
+  faceId,
+  skillHand,
+  suits,
+  rules,
+  riverTile,
+} from './catalog.js';
+import { stacks, uncovered, wallHead, reorderWall, cycleTail } from './wall.js';
 import { matchExchange } from './moves.js';
 import { getMahjongWaits } from '../../src/mahjong-wait.js';
 
@@ -116,9 +126,9 @@ export function createSkills({
       ...(a?.phase === 'swap' ? { submitted: [...picks.keys()], locked: picks.get(s) || [] } : {}),
     };
   }
-  function sync(flash = null, result = null) {
+  function sync(flash = null, result = null, outcome = null) {
     for (const s of online()) {
-      const message = { type: 'SKILLS', ...snapshot(s), flash };
+      const message = { type: 'SKILLS', ...snapshot(s), flash, outcome };
       // The trajectory is public. The selected face never enters shared skill state.
       if (result?.actor === s) message.result = result;
       publish(s, message);
@@ -148,6 +158,12 @@ export function createSkills({
     const members = online();
     state.ready = state.ready.filter((s) => members.includes(s));
     const a = state.active;
+    // A paid discard cannot be cancelled. Only the player responsible for
+    // replenishing the hand is needed after it has reached the river.
+    if (a && left != null && ['discard', 'draw'].includes(a.phase)) {
+      if (a.drawer === left && a.phase === 'draw') return autoRefill(a);
+      return sync();
+    }
     if (a && left != null && !duration[a.phase]) {
       a.targets = a.targets.filter((s) => s !== left);
       if (
@@ -213,12 +229,12 @@ export function createSkills({
     // Capture the real face before clearing the selection, including one-step
     // reveals, a wall with no replacement, and a draw completed immediately.
     const result =
-      !refund && blind && (a.card === 1 || a.card === 2 || (a.card === 0 && a.phase === 'choose'))
+      !refund && blind && (a.card === 1 || a.card === 2 || (a.card === 0 && a.phase === 'pick'))
         ? { actor: a.actor, target: a.target, card: a.card, face: faceId(tile(blind)) }
         : null;
     clearChoices();
     transition(null);
-    sync(flash, result);
+    sync(flash, result, { actor: a.actor, cancelled: refund });
   }
   function start(seat, id) {
     const i = slots[seat]?.indexOf(id) ?? -1;
@@ -247,6 +263,9 @@ export function createSkills({
       castAt: Date.now(),
     };
     if (id === 12) a.choices = [];
+    // Illumination follows occupied hand areas. Only connected, unlocked
+    // seats take part in the exchange and may hold up confirmation.
+    if (id === 13) a.litSeats = hs.flatMap((ids, s) => (ids.length ? [s] : []));
     transition(a);
     if (id === 7) {
       state.allin[seat] = true;
@@ -311,25 +330,88 @@ export function createSkills({
     const a = state.active;
     if (!a.targets.includes(target) || !online().includes(target)) return;
     a.target = target;
+    if (a.card <= 1) {
+      transition({ ...a, phase: 'pick' });
+      return sync();
+    }
     const ids = shuffle(hand(target).filter((k) => a.card !== 2 || !tile(k).publicFace));
     if (!ids.length) return finish(null, true);
-    const hit = { actor: a.actor, target, card: a.card, id: a.id };
-    if (a.card <= 2) blind = ids[0];
-    if (a.card === 2 || a.card === 3) {
-      light(ids.slice(0, a.card === 2 ? 1 : Math.ceil(ids.length / 2)), a.card === 2, target);
-      return finish(hit);
-    }
-    if (!a.card && !hand(a.actor).length) {
-      return finish(hit);
-    }
-    if (a.card === 1 && !wall().length) {
-      if (!move({ seat: target, kind: 'discard', ids: [blind] })) return finish(null, true);
-      state.safe = true;
-      notice(target, '牌墙已空，仅弃置，不补摸');
-      return finish(hit);
-    }
-    transition({ ...a, phase: a.card === 0 ? 'give' : 'draw' });
+    if (a.card === 2) blind = ids[0];
+    light(ids.slice(0, a.card === 2 ? 1 : Math.ceil(ids.length / 2)), a.card === 2, target);
+    finish({ actor: a.actor, target, card: a.card, id: a.id });
+  }
+  function pickOpponent(a, msg) {
+    const ids = hand(a.target);
+    if (!ids.includes(msg.tileId)) return;
+    const now = Date.now();
+    const visible = (id) => tile(id).publicFace || tile(id).openUntil > now;
+    // Compare visibility at confirmation time, never trust cached client art.
+    if (msg.visible === true && !visible(msg.tileId))
+      return notice(a.actor, '明置已到期，请按当前牌面重新确认');
+    blind = visible(msg.tileId) ? msg.tileId : shuffle(ids.filter((id) => !visible(id)))[0];
+    if (a.card === 1) return payDiscard(a, a.target, [blind]);
+    if (!hand(a.actor).length) return finish();
+    transition({ ...a, phase: 'give' });
     sync();
+  }
+  function payDiscard(a, drawer, ids) {
+    if (!move({ seat: drawer, kind: 'discard', ids })) return finish(null, true);
+    state.safe = true;
+    const paid = { ...a, phase: 'discard', drawer, discarded: ids, focus: [] };
+    transition(paid);
+    sync();
+    const epoch = state.epoch;
+    timer = setTimeout(() => {
+      if (state.epoch !== epoch) return;
+      if (a.card !== 5 && !wall().length) {
+        notice(drawer, '牌墙已空，仅弃置，不补摸');
+        return finish();
+      }
+      if (!online().includes(drawer)) return autoRefill(paid);
+      transition({ ...paid, phase: 'draw' });
+      sync();
+    }, 600);
+  }
+  function autoRefill(a) {
+    // An interrupted river exchange returns the original discard. For a wall
+    // draw prefer the last preview, then the first available stack.
+    const count = a.discarded.length;
+    const groups = stacks(wall());
+    const take =
+      a.card === 5
+        ? a.discarded
+        : a.focus?.length === count
+          ? a.focus
+          : wallHead(groups, groups[0]?.[0].id, 1)
+              .slice(0, count)
+              .map((t) => t.id);
+    if (take.length === count) move({ kind: a.card === 5 ? 'river' : 'draw', seat: a.drawer, take });
+    finish();
+  }
+  // Publish only board locations, never hand selections, tile faces or sort order.
+  function focusIds(a, m) {
+    if (a.phase === 'draw' && a.card === 5) return riverTile(tile(m.river)) ? [m.river] : [];
+    const g = stacks(wall()),
+      i = g.findIndex((row) => row[0].id === m.head);
+    if (i < 0) return [];
+    const dir = m.direction === -1 ? -1 : 1;
+    if (a.card === 14) return g[i].some((t) => t.id === m.slot) ? [m.slot] : [];
+    if (a.card === 6) {
+      const tail = cycleTail(g, m.head, dir, covers());
+      return tail && tail.id !== m.head ? [m.head, tail.id] : [m.head];
+    }
+    return wallHead(g, m.head, dir)
+      .slice(0, a.card === 10 ? 4 : a.discarded.length)
+      .map((t) => t.id);
+  }
+  function refill(a, m) {
+    const take = focusIds(a, m);
+    if (
+      take.length !== a.discarded.length ||
+      !move({ kind: a.card === 5 ? 'river' : 'draw', seat: a.drawer, take })
+    )
+      return notice(a.drawer, '请重新选择补摸位置');
+    finish();
   }
   function settleSwap() {
     const a = state.active;
@@ -344,9 +426,9 @@ export function createSkills({
     sync();
   }
   function resolveMove(a, msg) {
-    const s = a.phase === 'draw' ? a.target : a.actor,
+    const s = a.actor,
       id = a.card;
-    const ids = id === 1 ? [blind] : msg.ids;
+    const ids = msg.ids;
     const limit = id === 4 ? Math.min(3, wall().length) : 1;
     if (
       !Array.isArray(ids) ||
@@ -356,6 +438,7 @@ export function createSkills({
       !ids.every((k) => hand(s).includes(k))
     )
       return;
+    if (id === 4 || id === 5) return payDiscard(a, s, ids);
     let ok = false;
     if (id === 0)
       ok = move({
@@ -368,8 +451,7 @@ export function createSkills({
     else if (id === 15) {
       ok = move({ seat: s, ids, kind: 'gold' });
       if (ok) state.wild = true;
-    } else if (id === 5) ok = move({ seat: s, ids, kind: 'river', take: [msg.river] });
-    else {
+    } else {
       const groups = stacks(wall());
       const dir = msg.direction === -1 ? -1 : 1;
       const i = groups.findIndex((g) => g[0].id === msg.head);
@@ -379,15 +461,9 @@ export function createSkills({
         ok = move({ seat: s, ids, kind: 'replace', take: [msg.slot] });
       } else if (id === 6) {
         ok = move({ seat: s, ids, kind: 'cycle', head: msg.head, direction: dir });
-      } else {
-        const take = wallHead(groups, msg.head, dir)
-          .slice(0, ids.length)
-          .map((t) => t.id);
-        if (take.length === ids.length) ok = move({ seat: s, ids, kind: 'draw', take });
       }
     }
     if (!ok) return notice(s, '所选位置无效，请重新选择');
-    if ([1, 4, 5].includes(id)) state.safe = true;
     finish();
   }
   function light(ids, permanent, openSeat = null) {
@@ -463,8 +539,19 @@ export function createSkills({
       }
       return;
     }
-    if ((a.phase === 'draw' ? a.target : a.actor) !== s) return;
-    if (m.type === 'SKILL_CANCEL' && ['choose', 'select', 'head', 'rules', 'query'].includes(a.phase))
+    if (a.phase === 'discard' || (a.phase === 'draw' ? a.drawer : a.actor) !== s) return;
+    if (
+      m.type === 'SKILL_FOCUS' &&
+      (a.phase === 'draw' || a.phase === 'head' || (a.phase === 'select' && [6, 14].includes(a.card)))
+    ) {
+      const ids = focusIds(a, m);
+      if (ids.length && ids.join() !== a.focus?.join()) {
+        a.focus = ids;
+        sync();
+      }
+      return;
+    }
+    if (m.type === 'SKILL_CANCEL' && ['choose', 'pick', 'select', 'head', 'rules', 'query'].includes(a.phase))
       return finish(null, true);
     if (a.phase === 'rules' && m.type === 'SKILL_RULES' && validRules(m.choices)) {
       a.choices = m.choices;
@@ -475,8 +562,11 @@ export function createSkills({
     switch (a.phase) {
       case 'choose':
         return select(m.target);
-      case 'give':
+      case 'pick':
+        return pickOpponent(a, m);
       case 'draw':
+        return refill(a, m);
+      case 'give':
       case 'select':
         return resolveMove(a, m);
       case 'draft': {
@@ -490,7 +580,7 @@ export function createSkills({
         const list = wallHead(stacks(wall()), m.head, m.direction);
         if (!list.length) return;
         preview = list;
-        transition({ ...a, phase: 'reorder' });
+        transition({ ...a, phase: 'reorder', focus: list.map((t) => t.id) });
         return sync();
       }
       case 'reorder':

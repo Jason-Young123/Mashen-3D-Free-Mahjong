@@ -250,9 +250,41 @@ export async function createTileFactory(renderer) {
     return mesh;
   }
 
+  // A shared decal sits on the face itself, so it follows rotation, zoom
+  // and occlusion without adding a second pickable tile.
+  const ink = canvasTexture(
+    (ctx, w, h) => {
+      ctx.fillStyle = '#bf1018';
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = ctx.fillStyle = '#fff8e5';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(5, 5, w - 10, h - 10);
+      ctx.font = '900 105px "Microsoft YaHei", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('弃', 64, 68);
+    },
+    128,
+    128,
+  );
+  const stampGeometry = new THREE.PlaneGeometry(0.37, 0.37);
+  const stampMaterial = new THREE.MeshBasicMaterial({ map: ink, toneMapped: false });
+  function stamp(mesh, tile) {
+    const active = tile.safeDiscard && tile.area !== 'hand';
+    let mark = mesh.userData.stamp;
+    if (active && !mark) {
+      mark = mesh.userData.stamp = new THREE.Mesh(stampGeometry, stampMaterial);
+      mark.position.set(0.16, 0.31, 0.256);
+      mark.name = 'skill-discard';
+      mark.raycast = () => {};
+      mesh.add(mark);
+    }
+    if (mark) mark.visible = !!active;
+  }
   function setConcealed(mesh, concealed) {
     const data = mesh.userData,
       tile = data.state;
+    stamp(mesh, tile);
     data.maskOnLanding = false;
     if (data.concealed !== concealed) mesh.material[4].emissive.set('#000000');
     // Reuse the geometry, materials and atlas when a face becomes known.
@@ -281,7 +313,8 @@ export async function createTileFactory(renderer) {
   function disposeMesh(mesh) {
     if (mesh.userData.crystal)
       for (const part of mesh.children) {
-        if (part.material === greenGlow || part.material === glowMaterial) continue;
+        if (part.material === stampMaterial || part.material === greenGlow || part.material === glowMaterial)
+          continue;
         part.geometry.dispose();
         part.material.dispose();
       }
@@ -305,6 +338,9 @@ export async function createTileFactory(renderer) {
   }
 
   function dispose() {
+    stampGeometry.dispose();
+    stampMaterial.dispose();
+    ink.dispose();
     allinSide.dispose();
     greenGlow.dispose();
     glowGeometry.dispose();
